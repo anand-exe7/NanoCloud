@@ -161,17 +161,18 @@ Legend: ✅ done · ⏳ in progress · ☐ not started. Add-on numbers refer to 
 - ✅ Pre-flight Guard (`GUARD_MODE`) with log redaction
 - ✅ Safe Rollout (`SAFE_ROLLOUT`), versions API, signed rollback links, Guard report endpoints
 - ✅ 9 test suites (`bash test/run-unit.sh`)
+- ✅ **Add-ons 1, 2, 5, 6 and 7 (backend)**, each behind its own switch (off by default) and tested: CVE Gate, Quarantine, Env Drift Check, Chaos Drill, AI Review. `bash test/run-unit.sh` now runs 22 suites. See [`ADDONS.md`](ADDONS.md) for the notes from each build.
 
 **Still to do**
 
 | # | Task | Files | Est. |
 |---|---|---|---|
 | 1 | Push the branches and tell Mirudull and Anand to pull | — | 0.2 h |
-| 2 | ⏳ **Add-on 1, CVE Gate:** the scanner and its tests exist on `feat/addon-cve-gate`; wire it into the Guard CLI and the dry-run route, document the switches, add to the test runner | `scripts/preflight-cli.js`, `src/routes/versions.js`, `.env.example`, `test/run-unit.sh` | ~1 h |
-| 3 | ☐ **Add-on 2, Quarantine** backend: evidence bundle, network cut and pause, skip in the monitor, release; agree the `monitor.sh` change with Mirudull first | `src/services/quarantineService.js`, `src/routes/quarantine.js`, `scripts/monitor.sh`, `scripts/start-monitors.sh`, `src/app.js` | ~2 h |
-| 4 | ☐ **Add-on 5, Env Drift Check** | `src/services/envDriftScanner.js`, `scripts/preflight-cli.js` | ~2 h |
-| 5 | ☐ **Add-on 6, Chaos Drill** endpoint (after Mirudull's crash detection exists) | `src/services/chaosService.js`, `src/routes/chaos.js`, `src/app.js` | ~1 h |
-| 6 | ☐ **Add-on 7, AI Review** (Anand builds the card) | `src/services/aiReview.js`, `scripts/preflight-cli.js`, `.env.example` | ~4 h |
+| 2 | ✅ **Add-on 1, CVE Gate** — done | `scripts/preflight-cli.js`, `src/routes/versions.js`, `.env.example`, `test/run-unit.sh` | done |
+| 3 | ✅ **Add-on 2, Quarantine** backend — done. Still to do: **tell Mirudull about the small `monitor.sh` change** (one skip block) before merging | `src/services/quarantineService.js`, `src/routes/quarantine.js`, `scripts/monitor.sh`, `scripts/start-monitors.sh`, `scripts/pipeline.sh`, `scripts/rollback.sh`, `src/app.js` | done |
+| 4 | ✅ **Add-on 5, Env Drift Check** — done | `src/services/envDriftScanner.js`, `scripts/preflight-cli.js` | done |
+| 5 | ✅ **Add-on 6, Chaos Drill** endpoint — done. Mirudull should call `chaosService.activeDrill()` in the Flight Recorder to mark drill autopsies | `src/services/chaosService.js`, `src/routes/chaos.js`, `src/app.js` | done |
+| 6 | ✅ **Add-on 7, AI Review** backend — done (adds the `@anthropic-ai/sdk` dependency; first live review still to be tried on a throwaway app with a real key) | `src/services/aiReview.js`, `scripts/preflight-cli.js`, `.env.example`, `package.json` | done |
 | 7 | ☐ Hour-9 integration with Mirudull: his crash handler calls the rollback; his autopsy uses `logRedaction`; protect rollback images | `src/services/flightRecorder.js` (his), `scripts/pipeline.sh` | ~1 h |
 | 8 | ☐ **VPS test and release:** keep the previous tar, build the tar, `npm ci` on the VPS, `bash test/run-unit.sh`, throwaway app first (checklist in section 10) | release steps | ~3 h |
 
@@ -209,7 +210,7 @@ Note for Mirudull: the live container is still named `<app>` and `active_contain
 
 | Person | Remaining | Notes |
 |---|---|---|
-| Vinoth | ~14 h | ~17 h if he takes the end-to-end test and demo repo |
+| Vinoth | ~5 h | add-ons are built; left: merge and push, the Hour-9 integration, and the VPS test and release (~8 h if he also takes the end-to-end test and demo repo) |
 | Anand | ~24 h | the most loaded; cut add-on 3 first |
 | Mirudull | ~16 h | the Flight Recorder is the critical path |
 
