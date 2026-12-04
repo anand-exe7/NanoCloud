@@ -90,8 +90,7 @@ function cleanupStaleDeployments() {
 // not surface later as "cannot decrypt" on the first env var read.
 try {
   const info = require('./src/services/encryption').keyInfo();
-  if (info.source === 'env') console.log('Encryption key: ENCRYPTION_KEY');
-  else console.log(`Encryption key: ${info.file}${info.created ? ' (created now; back this file up)' : ''}`);
+  console.log(`Encryption keyring: ${info.file}${info.created ? ' (created now; back this file up)' : ''}, active key version ${info.active}${info.source === 'env' ? ' (ENCRYPTION_KEY)' : ''}`);
 } catch (err) {
   console.error(`FATAL: ${err.message}`);
   process.exit(1);

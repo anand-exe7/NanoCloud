@@ -52,6 +52,7 @@ assert(exists('status/[repoName].html'), 'out/status/[repoName].html exists (pub
 assert(exists('dashboard/apps/[name]/autopsy.html'), 'out/dashboard/apps/[name]/autopsy.html exists (crash autopsy page)')
 assert(exists('admin/members.html'), 'out/admin/members.html exists (members, roles and invites)')
 assert(exists('admin/trail.html'), 'out/admin/trail.html exists (activity trail)')
+assert(exists('admin/keys.html'), 'out/admin/keys.html exists (key manager)')
 assert(exists('invite/[token].html'), 'out/invite/[token].html exists (invite sign-up page)')
 assert(exists('tailwind.css'), 'out/tailwind.css exists')
 assert(exists('styles/globals.css'), 'out/styles/globals.css exists')

@@ -39,6 +39,7 @@ const adminNavSections = [
       { icon: 'users', label: 'Users', href: '/admin/users' },
       { icon: 'lock', label: 'Security', href: '/admin/security' },
       { icon: 'activity', label: 'Activity Trail', href: '/admin/trail' },
+      { icon: 'lock', label: 'Keys', href: '/admin/keys' },
       { icon: 'activity', label: 'Audit Log', href: '/admin/audit' },
     ]
   }
@@ -71,6 +72,7 @@ export default function Layout({ children, title = 'Dashboard', admin = false })
     '/admin/security': 'Admin - Security',
     '/admin/audit': 'Admin - Audit Log',
     '/admin/trail': 'Admin - Activity Trail',
+    '/admin/keys': 'Admin - Keys',
   }
 
   const pageTitle = titleMap[path] || title

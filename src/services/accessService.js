@@ -25,6 +25,7 @@ const ALL_PERMISSIONS = [
   'members.manage', // members, roles, invites, who can reach which app, teams
   'trail.view',     // audit log / activity trail
   'node.view',      // server-wide views (all containers)
+  'keys.manage',    // key manager: see key versions, rotate the master key
 ];
 
 const ROLE_PERMISSIONS = {

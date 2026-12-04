@@ -8,6 +8,7 @@ out/
 data/apps/*.json
 data/sentinel.db
 data/master.key
+data/keyring.json
 data/sentinel.db-shm
 data/sentinel.db-wal
 repos/

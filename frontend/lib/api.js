@@ -125,6 +125,8 @@ class ApiClient {
   deleteAlert(id) { return this.delete(`/monitoring/alerts/${encodeURIComponent(id)}`) }
   getAuditLog(params) { return this.get('/audit-log', params) }
   getTrail(params) { return this.get('/trail', params) }
+  getKeys() { return this.get('/keys') }
+  rotateKeys() { return this.post('/keys/rotate', { confirm: true }) }
   listUsers(params) { return this.get('/users', params) }
   updateUser(id, data) { return this.patch(`/users/${encodeURIComponent(id)}`, data) }
   deleteUser(id) { return this.delete(`/users/${encodeURIComponent(id)}`) }
