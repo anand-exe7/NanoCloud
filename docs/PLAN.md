@@ -1,5 +1,7 @@
 # Sentinel Mini-Cloud — 16-Hour Delivery Plan
 
+> Current status and the seven add-on specs live in [`PROJECT_UPDATE.md`](PROJECT_UPDATE.md).
+
 Team: **Vinoth**, **Mirudull**, **Anand** (all full-stack).
 Budget: **16 hours × 3 people ≈ 48 person-hours.**
 Workflow: build and test locally → tar → unpack on the VPS → `npm ci` → PM2 restart.
