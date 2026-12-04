@@ -41,6 +41,18 @@ app.use(timeoutMiddleware);
 app.use('/', webhookRoutes);
 
 app.use(express.json({ limit: '1mb' }));
+
+// Local dev only: in production nginx strips the /sentinel base path before
+// proxying here. Without nginx, strip it ourselves so the Next export loads.
+if (process.env.NODE_ENV !== 'production') {
+  app.use((req, res, next) => {
+    if (req.url === '/sentinel' || req.url.startsWith('/sentinel/') || req.url.startsWith('/sentinel?')) {
+      req.url = req.url.slice('/sentinel'.length) || '/';
+    }
+    next();
+  });
+}
+
 app.use('/', healthRoutes);
 app.use('/', authRoutes);
 app.use('/', githubRoutes);
@@ -64,6 +76,7 @@ const frontendOut = path.join(__dirname, '..', 'frontend', 'out');
 // Serve Next.js static assets
 app.use('/_next', express.static(path.join(frontendOut, '_next')));
 app.use('/styles', express.static(path.join(frontendOut, 'styles')));
+app.get('/tailwind.css', (req, res) => res.sendFile(path.join(frontendOut, 'tailwind.css')));
 
 // Dashboard pages
 app.get('/dashboard', (req, res) => res.sendFile(path.join(frontendOut, 'dashboard.html')));
