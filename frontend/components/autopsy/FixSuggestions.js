@@ -4,7 +4,7 @@
 import { useState } from 'react'
 import Link from 'next/link'
 import { Lightbulb } from 'lucide-react'
-import { Card, CardContent, CardFooter, CardHeader, CardTitle } from '@/components/ui/card'
+import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from '@/components/ui/card'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import {
@@ -55,10 +55,20 @@ function Action({ repoName, action }) {
 
 export default function FixSuggestions({ repoName, suggestions }) {
   const list = Array.isArray(suggestions) ? suggestions : []
-  if (list.length === 0) return null
+  const title = <CardTitle className="flex items-center gap-2"><Lightbulb className="size-4 text-primary" /> Likely cause and fix</CardTitle>
+  if (list.length === 0) {
+    return (
+      <Card>
+        <CardHeader>
+          {title}
+          <CardDescription>None of the 6 failure playbooks matched this crash: out of memory, port mismatch, database unreachable, missing variable, missing module, permission denied. The captured log lines below have the details.</CardDescription>
+        </CardHeader>
+      </Card>
+    )
+  }
   return (
     <Card>
-      <CardHeader><CardTitle className="flex items-center gap-2"><Lightbulb className="size-4 text-primary" /> Likely cause and fix</CardTitle></CardHeader>
+      <CardHeader>{title}</CardHeader>
       <CardContent>
         <ul className="divide-y">
           {list.map((s, i) => (

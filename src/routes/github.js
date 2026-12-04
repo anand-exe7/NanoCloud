@@ -183,7 +183,7 @@ router.post('/apps/import', authMiddleware, apiRateLimiter, async (req, res) => 
 
       const containerPortFinal = appConfig.container_port || 3000;
       const healthPathFinal = appConfig.health_path || '/health';
-      const hostPort = appConfig.host_port || findFreePort(repo_name, 3000);
+      const hostPort = appConfig.host_port || findFreePort(repo_name, 4000);
       if (!appConfig.host_port) {
         appConfigService.updateAppConfig(repo_name, { host_port: hostPort });
       }

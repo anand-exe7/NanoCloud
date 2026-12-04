@@ -7,11 +7,27 @@ import { ScanSearch, ShieldCheck, Plus } from 'lucide-react'
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { Empty } from '@/components/shell/parts'
 import AiReviewCard from './AiReviewCard'
 import api from '@/lib/api'
 import { useAuth } from '@/lib/AuthContext'
 import { formatDate } from '@/lib/utils'
+
+// Rules that come from the Dockerfile check; everything else that is not a CVE or a missing variable is a secret.
+const DOCKERFILE_RULES = new Set(['no-dockerfile', 'root-user', 'pipe-to-shell', 'remote-add', 'insecure-download', 'copy-env-file', 'chmod-777', 'unpinned-base-image'])
+const TILE = { blocked: ['danger', 'blocked'], warn: ['warning', 'warning'], off: ['secondary', 'not enabled'], clean: ['success', 'clean'] }
+
+function CheckTile({ label, status, detail }) {
+  const [variant, text] = TILE[status]
+  return (
+    <div className="grid gap-1 rounded-lg border bg-muted/30 p-3">
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-sm font-medium">{label}</span>
+        <Badge variant={variant}>{text}</Badge>
+      </div>
+      <span className="text-xs text-muted-foreground">{detail}</span>
+    </div>
+  )
+}
 
 function Finding({ f, kind, onAddVariable }) {
   return (
@@ -42,11 +58,11 @@ export default function PreflightReport({ repoName, deploymentId, onAddVariable 
   const [error, setError] = useState('')
 
   useEffect(() => {
-    if (!deploymentId) return
+    if (!deploymentId) { setLoading(false); return }
     setLoading(true)
     api.getPreflight(repoName, deploymentId)
       .then(r => { setReport(r); setError('') })
-      .catch(e => { setReport(null); setError(e.status === 404 ? 'No Guard report was saved for the latest deployment.' : e.message) })
+      .catch(e => { setReport(null); setError(e.status === 404 ? '' : e.message) })
       .finally(() => setLoading(false))
   }, [repoName, deploymentId])
 
@@ -58,7 +74,24 @@ export default function PreflightReport({ repoName, deploymentId, onAddVariable 
   const blocking = report?.blocking || []
   const warnings = report?.warnings || []
   const deps = report?.dependencies
-  const missingEnv = report?.env_drift?.missing || []
+  const drift = report?.env_drift
+  const all = [...blocking.map(f => ({ ...f, kind: 'blocking' })), ...warnings.map(f => ({ ...f, kind: 'warning' }))]
+  const secretHits = all.filter(f => !DOCKERFILE_RULES.has(f.rule) && f.rule !== 'missing-env-var' && !String(f.rule || '').startsWith('cve'))
+  const dockerHits = all.filter(f => DOCKERFILE_RULES.has(f.rule))
+  const statusOf = (hits) => (hits.some(h => h.kind === 'blocking') ? 'blocked' : hits.length ? 'warn' : 'clean')
+  const tiles = report ? [
+    ['Secrets', statusOf(secretHits), secretHits.length ? `${secretHits.length} possible secret(s) found` : 'No leaked keys or tokens'],
+    ['Dockerfile', statusOf(dockerHits), dockerHits.length ? `${dockerHits.length} risky line(s)` : 'Non-root user, safe instructions'],
+    ['Dependency CVEs', !deps ? 'off' : deps.vulnerable > 0 ? (blocking.some(f => f.advisories) ? 'blocked' : 'warn') : 'clean',
+      !deps ? 'Set GUARD_CVE=1 to check against OSV' : `${deps.checked} packages checked, ${deps.vulnerable} vulnerable`],
+    ['Missing variables', !drift ? 'off' : drift.missing?.length ? 'warn' : 'clean',
+      !drift ? 'Set GUARD_ENV_DRIFT=1 to check' : drift.missing?.length ? `${drift.missing.length} variable(s) the code reads are not set` : 'Every variable the code reads is set'],
+  ] : [
+    ['Secrets', 'off', 'AWS, GitHub, Stripe, JWT and private keys'],
+    ['Dockerfile', 'off', 'USER root, curl | sh, COPY .env, chmod 777'],
+    ['Dependency CVEs', 'off', 'Lockfile checked against OSV (GUARD_CVE=1)'],
+    ['Missing variables', 'off', 'process.env reads with no value (GUARD_ENV_DRIFT=1)'],
+  ]
 
   return (
     <div className="grid gap-6">
@@ -75,37 +108,28 @@ export default function PreflightReport({ repoName, deploymentId, onAddVariable 
               : 'Checks for leaked secrets, risky Dockerfile lines, vulnerable dependencies and missing variables before a deploy.'}
           </CardDescription>
           {can('app.deploy', repoName) && (
-            <CardAction><Button variant="outline" size="sm" onClick={dryRun} disabled={running}><ScanSearch /> {running ? 'Scanning…' : 'Scan current source'}</Button></CardAction>
+            <CardAction><Button size="sm" onClick={dryRun} disabled={running}><ScanSearch /> {running ? 'Scanning…' : 'Scan current source'}</Button></CardAction>
           )}
         </CardHeader>
         <CardContent className="grid gap-4">
           {loading ? <p className="text-sm text-muted-foreground">Loading…</p> : (
             <>
-              {error && <p className="text-sm text-muted-foreground">{error}</p>}
-              {!report && !error && <Empty icon={ScanSearch} title="No report yet">Run a scan to check the current source.</Empty>}
+              {error && <p className="text-sm text-destructive">{error}</p>}
+              {!report && <p className="text-sm text-muted-foreground">No saved report for the latest deployment yet. Press <strong>Scan current source</strong> to run these four checks now:</p>}
+              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                {tiles.map(([label, status, detail]) => <CheckTile key={label} label={label} status={status} detail={detail} />)}
+              </div>
               {report && (
                 <>
-                  {(deps || missingEnv.length > 0) && (
-                    <div className="grid gap-3 sm:grid-cols-2">
-                      {deps && (
-                        <div className="rounded-lg border bg-muted/40 p-3 text-sm">
-                          <div className="text-muted-foreground">Dependencies</div>
-                          <div><strong>{deps.checked}</strong> checked, <strong className={deps.vulnerable ? 'text-destructive' : ''}>{deps.vulnerable}</strong> vulnerable{deps.skipped ? `, ${deps.skipped} skipped` : ''}</div>
-                        </div>
-                      )}
-                      {missingEnv.length > 0 && (
-                        <div className="rounded-lg border bg-muted/40 p-3 text-sm">
-                          <div className="text-muted-foreground">Environment</div>
-                          <div><strong className="text-warning">{missingEnv.length}</strong> variable(s) the code reads are not set</div>
-                        </div>
-                      )}
-                    </div>
-                  )}
+                  <div className="flex flex-wrap gap-2">
+                    <Badge variant={blocking.length ? 'danger' : 'secondary'}>{blocking.length} blocking</Badge>
+                    <Badge variant={warnings.length ? 'warning' : 'secondary'}>{warnings.length} warning{warnings.length === 1 ? '' : 's'}</Badge>
+                  </div>
                   {report.mode === 'warn' && blocking.length > 0 && (
-                    <p className="text-xs text-muted-foreground">Warn mode: these would block the deploy in block mode, but it was allowed.</p>
+                    <p className="text-xs text-muted-foreground">Warn mode: these would stop the deploy with <code className="font-mono">GUARD_MODE=block</code>, but it was allowed.</p>
                   )}
                   {blocking.length === 0 && warnings.length === 0 ? (
-                    <div className="flex items-center gap-2 rounded-lg bg-success-soft px-4 py-3 text-sm text-success"><ShieldCheck className="size-4" /> Nothing found.</div>
+                    <div className="flex items-center gap-2 rounded-lg bg-success-soft px-4 py-3 text-sm text-success"><ShieldCheck className="size-4" /> Every enabled check passed with nothing found.</div>
                   ) : (
                     <ul className="divide-y">
                       {blocking.map((f, i) => <Finding key={`b${i}`} f={f} kind="blocking" onAddVariable={onAddVariable} />)}
