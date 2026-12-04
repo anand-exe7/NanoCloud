@@ -6,6 +6,7 @@ import FlightDeck from './FlightDeck'
 import RadarField from './RadarField'
 import { BigRedButton } from './Chaos'
 import { Logo, RepoLauncher, SectionHead, Reveal, ease } from './kit'
+import { XRay } from './Wow'
 
 const NAV = [
   { href: '#flight-path', label: 'How it works' },
@@ -180,6 +181,7 @@ export function Hero() {
   return (
     <section ref={sectionRef} className="relative ink-grid text-paper min-h-[100svh] overflow-hidden flex flex-col">
       <RadarField dark focus={buttonRef} />
+      <XRay targetRef={sectionRef} />
       {/* vignette */}
       <div aria-hidden="true" className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_70%_60%,transparent_30%,rgba(18,18,16,0.85)_100%)]" />
 
