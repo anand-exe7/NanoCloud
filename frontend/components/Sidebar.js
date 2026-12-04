@@ -2,7 +2,23 @@ import Link from 'next/link'
 import I from './Icons'
 import { Logo } from './landing/kit'
 
+// Only the most specific nav item matching the current path is active,
+// so "/dashboard" doesn't stay lit on "/dashboard/apps".
+function findActiveHref(sections, activePath) {
+  const path = (activePath || '').split(/[?#]/)[0].replace(/\/+$/, '') || '/'
+  let best = null
+  for (const sec of sections) {
+    for (const item of sec.items) {
+      const href = item.href
+      if (!href) continue
+      if ((path === href || path.startsWith(href + '/')) && (!best || href.length > best.length)) best = href
+    }
+  }
+  return best
+}
+
 export function Sidebar({ sections, activePath, user }) {
+  const activeHref = findActiveHref(sections, activePath)
   return (
     <>
       <div className="sidebar-header">
@@ -12,12 +28,12 @@ export function Sidebar({ sections, activePath, user }) {
       </div>
       <nav className="sidebar-nav">
         {sections.map((sec, si) => {
-          const secActive = sec.items.some(item => item.href && activePath?.startsWith(item.href))
+          const secActive = sec.items.some(item => item.href === activeHref)
           return (
             <div className={`sidebar-section${secActive ? ' active' : ''}`} key={si}>
               <div className="sidebar-section-title">{sec.title}</div>
               {sec.items.map((item, ii) => {
-                const active = item.href && (activePath === item.href || activePath?.startsWith(item.href))
+                const active = !!item.href && item.href === activeHref
                 return (
                   <Link
                     key={ii}
