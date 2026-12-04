@@ -123,6 +123,10 @@ class ApiClient {
   getDeployment(id) { return this.get(`/deployments/${encodeURIComponent(id)}`) }
   listDeployments(params) { return this.get('/deployments', params) }
   triggerDeploy(name, data) { return this.post(`/apps/${encodeURIComponent(name)}/deploy`, data) }
+  listEnvVars(name) { return this.get(`/apps/${encodeURIComponent(name)}/env`) }
+  setEnvVar(name, key, value) { return this.post(`/apps/${encodeURIComponent(name)}/env`, { key, value }) }
+  deleteEnvVar(name, key) { return this.delete(`/apps/${encodeURIComponent(name)}/env/${encodeURIComponent(key)}`) }
+  getDeploymentLogs(id) { return this.get(`/deployments/${encodeURIComponent(id)}/logs`) }
   listProjects() { return this.get('/projects') }
   getProject(id) { return this.get(`/projects/${encodeURIComponent(id)}`) }
   createProject(data) { return this.post('/projects', data) }

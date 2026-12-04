@@ -323,6 +323,8 @@ function handleCrash(repoName, deploymentId, crashInfo) {
       timestamp: Date.now().toString(),
     });
     rbDeployment.state = 'ROLLING_BACK';
+    rbDeployment.target_deployment_id = target.deployment_id || null;
+    rbDeployment.autopsy_id = saved.id;
     deploymentService.create(rbDeployment);
 
     pipelineService.triggerRollback(

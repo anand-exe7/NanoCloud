@@ -4,6 +4,7 @@ set -euo pipefail
 # Spawns monitor.sh for each deployed app and restarts on failure
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+cd "$SCRIPT_DIR"
 . "$SCRIPT_DIR/common.sh"
 
 log_info "Monitor supervisor started"
@@ -28,7 +29,7 @@ while true; do
         HOST_PORT=$(cat "$HOST_PORT_FILE")
         HEALTH_PATH_FILE="$app_dir/health_path.txt"
         HEALTH_PATH=$(cat "$HEALTH_PATH_FILE" 2>/dev/null || echo "/health")
-        HEALTH_URL="http://localhost:$HOST_PORT$HEALTH_PATH"
+        HEALTH_URL="http://${HEALTH_HOST:-localhost}:$HOST_PORT$HEALTH_PATH"
 
         nohup "$SCRIPT_DIR/monitor.sh" "$APP_NAME" "$HEALTH_URL" > /dev/null 2>&1 &
         PID=$!

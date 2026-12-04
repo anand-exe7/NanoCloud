@@ -90,16 +90,17 @@ t('getRecentLogs merges stdout+stderr and redacts patterns + app env secrets', (
 
   const lines = withSpawnSyncStub((cmd, args) => {
     if (cmd !== 'docker') return undefined;
-    assert.deepStrictEqual(args, ['logs', '--tail', '10', 'myapp']);
+    assert.deepStrictEqual(args, ['logs', '--timestamps', '--tail', '10', 'myapp']);
     return {
       status: 0,
-      stdout: `boot ok\nkey=AKIAABCDEFGHIJKLMNOP\nsecret=${secretVal}\n`,
-      stderr: 'Error: crash with password=hunter2\n',
+      stdout: `2026-12-04T10:00:01.000Z boot ok\n2026-12-04T10:00:02.000Z key=AKIAABCDEFGHIJKLMNOP\n2026-12-04T10:00:04.000Z secret=${secretVal}\n`,
+      stderr: '2026-12-04T10:00:03.000Z Error: crash with password=hunter2\n',
     };
   }, () => runtimeLogService.getRecentLogs('myapp', 10));
 
   assert.strictEqual(lines.length, 4);
-  assert.strictEqual(lines[0], 'boot ok');
+  assert.strictEqual(lines[0], '[2026-12-04 10:00:01] boot ok');
+  assert.ok(lines[2].startsWith('[2026-12-04 10:00:03] Error: crash'), 'stdout and stderr should be chronologically sorted');
   assert.ok(!lines.join('\n').includes('AKIAABCDEFGHIJKLMNOP'));
   assert.ok(!lines.join('\n').includes(secretVal));
   assert.ok(!lines.join('\n').includes('hunter2'));

@@ -26,7 +26,8 @@ export default function LogsTab({ repoName }) {
       .finally(() => {
         if (cancelled) return
         const token = api.token || ''
-        const url = `${process.env.NEXT_PUBLIC_API_URL || ''}/apps/${encodeURIComponent(repoName)}/logs/stream?token=${encodeURIComponent(token)}`
+        // tail=0 avoids duplicating the lines already fetched by getRuntimeLogs above.
+        const url = `${process.env.NEXT_PUBLIC_API_URL || ''}/apps/${encodeURIComponent(repoName)}/logs/stream?tail=0&token=${encodeURIComponent(token)}`
         es = new EventSource(url)
         es.onopen = () => setLive(true)
         es.onerror = () => setLive(false)

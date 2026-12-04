@@ -21,12 +21,14 @@ export default function DeploymentDetailPage() {
 
   useEffect(() => {
     if (!decodedId) return
-    api.getDeployment(decodedId)
-      .then(data => {
-        setDeployment(data)
-        setLoading(false)
-      })
-      .catch(() => setLoading(false))
+    Promise.all([
+      api.getDeployment(decodedId).catch(() => null),
+      api.getDeploymentLogs(decodedId).catch(() => null),
+    ]).then(([data, logData]) => {
+      setDeployment(data)
+      if (Array.isArray(logData?.logs)) setLogs(logData.logs)
+      setLoading(false)
+    })
   }, [decodedId])
 
   useEffect(() => {
@@ -42,11 +44,11 @@ export default function DeploymentDetailPage() {
     es.onmessage = (event) => {
       try {
         const data = JSON.parse(event.data)
-        if (data.log) {
-          setLogs(prev => [...prev, data.log])
+        if (data.line || data.log) {
+          setLogs(prev => [...prev, data.line || data.log])
         }
-        if (data.status) {
-          setDeployment(prev => prev ? { ...prev, status: data.status } : prev)
+        if (data.state || data.status) {
+          setDeployment(prev => prev ? { ...prev, state: data.state || data.status } : prev)
         }
       } catch (e) {
         setLogs(prev => [...prev, event.data])
@@ -73,11 +75,32 @@ export default function DeploymentDetailPage() {
 
       <Card title="Details">
         <div style={{ display: 'grid', gap: 'var(--space-2)' }}>
-          <div><span className="text-muted">Status:</span> <StatusBadge status={deployment?.status || 'pending'} /></div>
+          <div><span className="text-muted">Deployment ID:</span> <code className="text-mono">{deployment?.deployment_id || decodedId}</code></div>
+          <div><span className="text-muted">Status:</span> <StatusBadge status={deployment?.state || deployment?.status || 'pending'} /></div>
           <div><span className="text-muted">App:</span> {decodedName}</div>
-          <div><span className="text-muted">Branch:</span> {deployment?.branch || '-'}</div>
-          <div><span className="text-muted">Commit:</span> <code className="text-mono">{(deployment?.commit_hash || deployment?.commit || '').slice(0, 7)}</code></div>
-          <div><span className="text-muted">Triggered:</span> {deployment?.created_at ? formatDate(deployment.created_at) : '-'}</div>
+          <div><span className="text-muted">Branch:</span> <code className="text-mono">{deployment?.branch || '-'}</code></div>
+          <div><span className="text-muted">Commit:</span> <code className="text-mono">{deployment?.commit_hash || deployment?.commit || '-'}</code></div>
+          <div><span className="text-muted">Triggered by:</span> {deployment?.pusher || '-'}</div>
+          {deployment?.target_deployment_id && (
+            <div><span className="text-muted">Restored deployment:</span> <code className="text-mono">{deployment.target_deployment_id}</code></div>
+          )}
+          {deployment?.autopsy_id && (
+            <div>
+              <span className="text-muted">Triggered by autopsy:</span>{' '}
+              <Link href={`/dashboard/apps/${encodeURIComponent(decodedName)}/autopsy?id=${encodeURIComponent(deployment.autopsy_id)}`} className="text-mono">
+                {deployment.autopsy_id}
+              </Link>
+            </div>
+          )}
+          <div>
+            <span className="text-muted">Started:</span> {deployment?.created_at ? formatDate(deployment.created_at) : '-'}
+            {deployment?.updated_at && deployment?.created_at && (
+              <span className="text-muted"> · Updated: {formatDate(deployment.updated_at)} ({Math.max(0, Math.round((new Date(deployment.updated_at) - new Date(deployment.created_at)) / 1000))}s)</span>
+            )}
+          </div>
+          {deployment?.failure_reason && (
+            <div style={{ color: 'var(--red, #ef4444)' }}><strong>Failure reason:</strong> {deployment.failure_reason}</div>
+          )}
         </div>
       </Card>
 

@@ -18,6 +18,12 @@ if [ "$1" = "--version" ]; then echo "cloudflared version 2025.1.0 (built 2025-0
 echo "$@" >> "${TMP}/calls.log"
 if [ "$(cat ${TMP}/mode 2>/dev/null)" = "noaddress" ]; then echo "ERR failed to connect" >&2; exit 1; fi
 sleep 0.2
+if [ "$3" = "run" ]; then
+  echo "env_token=\${TUNNEL_TOKEN:-}" >> "${TMP}/named.log"
+  echo "INF Registered tunnel connection connIndex=0" >&2
+  exec sleep 300
+fi
+echo "ERR transient post to https://api.trycloudflare.com/tunnel" >&2
 echo "INF |  https://fake-$RANDOM-tunnel.trycloudflare.com  |" >&2
 exec sleep 300
 `, { mode: 0o755 });
@@ -133,6 +139,50 @@ t('refused: bad hours (400), no port yet (409), quarantined app (409)', async ()
   assert.strictEqual(q.status, 409);
   assert.match(q.body.message, /quarantined/);
   fs.unlinkSync(path.join(REPOS, 'shop', 'quarantined.txt'));
+});
+
+t('named tunnel: encrypts token at rest, passes via TUNNEL_TOKEN env, never returns raw token, reconnects and clears', async () => {
+  const fakeTok = 'eyJhIjoiZmFrZV90dW5uZWxfdG9rZW5fMTIzNDU2Nzg5MCJ9';
+  const r = await j(await call('POST', '/apps/shop/tunnel', {
+    as: people.olivia,
+    body: { enabled: true, mode: 'named', token: fakeTok, public_url: 'shop.example.com' },
+  }));
+  assert.strictEqual(r.status, 200, JSON.stringify(r.body));
+  assert.strictEqual(r.body.mode, 'named');
+  assert.strictEqual(r.body.status, 'running');
+  assert.strictEqual(r.body.url, 'https://shop.example.com');
+  assert.strictEqual(r.body.has_token, true);
+  assert.strictEqual(r.body.expires_at, null);
+  assert.ok(!JSON.stringify(r.body).includes(fakeTok), 'API response must never leak raw token');
+
+  const disk = fs.readFileSync(path.join(REPOS, 'shop', 'tunnel.json'), 'utf8');
+  assert.ok(!disk.includes(fakeTok), 'tunnel.json must store encrypted token, not plaintext');
+  assert.ok(fs.readFileSync(path.join(TMP, 'named.log'), 'utf8').includes(`env_token=${fakeTok}`));
+  assert.ok(!fs.readFileSync(path.join(TMP, 'calls.log'), 'utf8').includes(fakeTok), 'token must not appear in CLI args');
+
+  // Stop without clearing token, then reconnect with 1 click (reusing encrypted token)
+  const off = await j(await call('POST', '/apps/shop/tunnel', { as: people.olivia, body: { enabled: false } }));
+  assert.strictEqual(off.status, 200);
+  assert.strictEqual(off.body.has_token, true);
+
+  const back = await j(await call('POST', '/apps/shop/tunnel', { as: people.olivia, body: { enabled: true, mode: 'named' } }));
+  assert.strictEqual(back.status, 200, JSON.stringify(back.body));
+  assert.strictEqual(back.body.url, 'https://shop.example.com');
+
+  // Update Public URL live without restarting tunnel
+  const upd = await j(await call('POST', '/apps/shop/tunnel', { as: people.olivia, body: { update_url: true, public_url: 'app.example.com' } }));
+  assert.strictEqual(upd.status, 200, JSON.stringify(upd.body));
+  assert.strictEqual(upd.body.url, 'https://app.example.com');
+  assert.strictEqual(upd.body.status, 'running');
+
+  // Stop + forget token
+  const cleared = await j(await call('POST', '/apps/shop/tunnel', { as: people.olivia, body: { enabled: false, clear_token: true } }));
+  assert.strictEqual(cleared.status, 200);
+  assert.strictEqual(cleared.body.has_token, false);
+
+  // Refuses invalid token or missing token
+  assert.strictEqual((await call('POST', '/apps/shop/tunnel', { as: people.olivia, body: { enabled: true, mode: 'named', token: 'short' } })).status, 400);
+  assert.strictEqual((await call('POST', '/apps/shop/tunnel', { as: people.olivia, body: { enabled: true, mode: 'named' } })).status, 400);
 });
 
 t('a viewer can see the status but not switch it on', async () => {

@@ -7,6 +7,8 @@ const { createDeployment } = require('../models/deployment');
 const logger = require('../services/loggerService');
 const { apiRateLimiter } = require('../middleware/rateLimiter');
 const { validateRepoName } = require('../middleware/validateInput');
+const { writeEnvFile } = require('./env');
+const config = require('../config');
 
 const router = express.Router();
 
@@ -304,6 +306,64 @@ router.get('/apps/:repoName/db-check', authMiddleware, apiRateLimiter, (req, res
   res.json({ row });
 });
 
+// POST /apps/:repoName/deploy — trigger a manual deploy for an app
+router.post('/apps/:repoName/deploy', authMiddleware, apiRateLimiter, (req, res) => {
+  const { repoName } = req.params;
+  if (!validateRepoName(repoName)) {
+    return res.status(400).json({ message: 'Invalid repository name' });
+  }
+  if (!requireAppOwnership(repoName, req.user.id)) return res.status(404).json({ message: 'App not found' });
+
+  const appCfg = appConfigService.getAppConfig(repoName);
+  if (!appCfg || !appCfg.repo_url) {
+    return res.status(400).json({ message: 'App has no repository URL configured' });
+  }
+
+  const branch = (req.body && typeof req.body.branch === 'string' && req.body.branch.trim()) || 'main';
+  if (!/^[a-zA-Z0-9._/-]{1,100}$/.test(branch) || branch.includes('..') || branch.startsWith('-')) {
+    return res.status(400).json({ message: 'Invalid branch name' });
+  }
+
+  const commitHash = (req.body && typeof req.body.commit_hash === 'string' && req.body.commit_hash.trim()) || 'HEAD';
+  if (commitHash !== 'HEAD' && !/^[a-f0-9]{4,40}$/i.test(commitHash)) {
+    return res.status(400).json({ message: 'Invalid commit hash' });
+  }
+
+  const deployment = createDeployment({
+    repo_name: repoName,
+    branch,
+    commit_hash: commitHash,
+    pusher: req.user.username || 'api',
+    timestamp: Date.now().toString(),
+  });
+  deploymentService.create(deployment);
+
+  try { writeEnvFile(repoName); } catch (e) { logger.log(repoName, 'WARN', deployment.deployment_id, `Failed to write env file: ${e.message}`); }
+
+  let hostPort = appCfg.host_port;
+  if (!hostPort || hostPort === config.PORT) {
+    const used = new Set(appConfigService.getAllAppConfigs().map(c => c.host_port).filter(Boolean));
+    used.add(config.PORT);
+    hostPort = 4000;
+    while (used.has(hostPort)) hostPort++;
+    appConfigService.updateAppConfig(repoName, { host_port: hostPort });
+  }
+
+  pipelineService.trigger(
+    repoName,
+    deployment.deployment_id,
+    appCfg.repo_url,
+    commitHash,
+    hostPort,
+    appCfg.container_port || 3000,
+    appCfg.health_path || '/health',
+    branch,
+  );
+
+  logger.log(repoName, 'INFO', deployment.deployment_id, `Manual deploy triggered for branch ${branch} by ${req.user.username || 'api'}`);
+  res.status(201).json({ deployment_id: deployment.deployment_id, state: deployment.state, branch, message: 'Deployment initiated' });
+});
+
 // GET /apps/:repoName/deployments — list deployments for an app
 router.get('/apps/:repoName/deployments', authMiddleware, apiRateLimiter, (req, res) => {
   const { repoName } = req.params;
@@ -315,7 +375,13 @@ router.get('/apps/:repoName/deployments', authMiddleware, apiRateLimiter, (req, 
   if (!requireAppOwnership(repoName, req.user.id)) return res.status(404).json({ message: 'App not found' });
 
   const deployments = deploymentService.listByApp(repoName);
-  res.json(deployments);
+  let activeDepId = null;
+  try {
+    const activeImg = require('fs').readFileSync(require('path').join(config.REPOS_BASE_PATH, repoName, 'active_image.txt'), 'utf8').trim();
+    const idx = activeImg.indexOf(':');
+    if (idx !== -1) activeDepId = activeImg.slice(idx + 1);
+  } catch {}
+  res.json(deployments.map((d) => ({ ...d, active: Boolean(activeDepId && d.deployment_id === activeDepId) })));
 });
 
 // POST /apps/:repoName/deployments/:deploymentId/rollback — rollback to a specific deployment
@@ -351,6 +417,7 @@ router.post('/apps/:repoName/deployments/:deploymentId/rollback', authMiddleware
   });
 
   deployment.state = 'ROLLING_BACK';
+  deployment.target_deployment_id = deploymentId;
   deploymentService.create(deployment);
 
   const hostPort = appCfg.host_port || 3000;

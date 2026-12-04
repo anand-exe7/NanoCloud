@@ -66,7 +66,7 @@ router.get('/apps/:repoName/logs/stream', authSSE, (req, res) => {
   if (!validateRepoName(repoName)) return res.status(400).json({ message: 'Invalid repository name' });
   if (!requireAppOwnership(repoName, req.user.id)) return res.status(404).json({ message: 'App not found' });
 
-  runtimeLogService.streamLogs(repoName, res);
+  runtimeLogService.streamLogs(repoName, res, req.query.tail);
 });
 
 router.get('/apps/:repoName/autopsies', authMiddleware, apiRateLimiter, (req, res) => {
