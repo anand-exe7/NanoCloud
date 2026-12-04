@@ -6,6 +6,9 @@ const logger = require('./loggerService');
 const deploymentService = require('./deploymentService');
 
 const PIPELINE_TIMEOUT = 600000;
+const GIT_BASH = 'C:\\Program Files\\Git\\bin\\bash.exe';
+const BASH_BIN = process.env.BASH_BIN || (process.platform === 'win32' && fs.existsSync(GIT_BASH) ? GIT_BASH : 'bash');
+const toPosix = (p) => (process.platform === 'win32' && typeof p === 'string' ? p.replace(/\\/g, '/') : p);
 
 function getEnvFilePath(repoName) {
   const candidate = path.join(config.REPOS_BASE_PATH, repoName, '.env.deployment');
@@ -22,6 +25,19 @@ function writeToLog(logFile, msg) {
   } catch {}
 }
 
+function pipeTagged(readable, writable, deploymentId) {
+  let buf = '';
+  const tag = `[${deploymentId}] `;
+  const emit = (line) => writable.write(line.includes(deploymentId) ? `${line}\n` : `${tag}${line}\n`);
+  readable.on('data', (chunk) => {
+    buf += chunk.toString('utf8').replace(/\r\n/g, '\n');
+    const parts = buf.split('\n');
+    buf = parts.pop();
+    for (const line of parts) if (line) emit(line);
+  });
+  readable.on('end', () => { if (buf) emit(buf); });
+}
+
 function trigger(repoName, deploymentId, repoUrl, commitHash, hostPort, containerPort, healthPath, branch) {
   const scriptPath = path.join(config.SCRIPTS_PATH, 'pipeline.sh');
   const envFile = getEnvFilePath(repoName);
@@ -31,9 +47,9 @@ function trigger(repoName, deploymentId, repoUrl, commitHash, hostPort, containe
   const env = Object.assign({}, process.env, {
     BACKEND_URL: config.BACKEND_URL,
     SENTINEL_API_KEY: config.SENTINEL_API_KEY,
-    REPOS_DIR: config.REPOS_BASE_PATH,
+    REPOS_DIR: toPosix(config.REPOS_BASE_PATH),
     BASE_DOMAIN: config.BASE_DOMAIN,
-    NODE_BIN: process.execPath, // the Pre-flight Guard runs with the same node as the server
+    NODE_BIN: toPosix(process.execPath), // the Pre-flight Guard runs with the same node as the server
     ROLLBACK_TARGET_IMAGE: '', // a normal deploy must never inherit a rollback target
   });
 
@@ -41,7 +57,7 @@ function trigger(repoName, deploymentId, repoUrl, commitHash, hostPort, containe
 
   let child;
   try {
-    child = spawn('bash', [scriptPath, repoName, deploymentId, repoUrl, commitHash, hostPort, containerPort, healthPath, envFile, branch || ''], {
+    child = spawn(BASH_BIN, ['./pipeline.sh', repoName, deploymentId, repoUrl, commitHash, hostPort, containerPort, healthPath, toPosix(envFile), branch || ''], {
       detached: true,
       stdio: ['ignore', 'pipe', 'pipe'],
       env,
@@ -56,8 +72,8 @@ function trigger(repoName, deploymentId, repoUrl, commitHash, hostPort, containe
 
   fs.mkdirSync(logDir, { recursive: true });
   const stream = fs.createWriteStream(logFile, { flags: 'a' });
-  child.stdout.pipe(stream);
-  child.stderr.pipe(stream);
+  pipeTagged(child.stdout, stream, deploymentId);
+  pipeTagged(child.stderr, stream, deploymentId);
 
   let exited = false;
 
@@ -118,7 +134,7 @@ function triggerRollback(repoName, deploymentId, hostPort, containerPort, health
   const env = Object.assign({}, process.env, {
     BACKEND_URL: config.BACKEND_URL,
     SENTINEL_API_KEY: config.SENTINEL_API_KEY,
-    REPOS_DIR: config.REPOS_BASE_PATH,
+    REPOS_DIR: toPosix(config.REPOS_BASE_PATH),
   });
   if (targetDeploymentId) {
     env.ROLLBACK_TARGET_IMAGE = `${repoName.toLowerCase()}:${targetDeploymentId}`; // same tag scheme as scripts/build.sh
@@ -130,7 +146,7 @@ function triggerRollback(repoName, deploymentId, hostPort, containerPort, health
 
   let child;
   try {
-    child = spawn('bash', [scriptPath, repoName, deploymentId, healthUrl, hostPort, containerPort], {
+    child = spawn(BASH_BIN, ['./rollback.sh', repoName, deploymentId, healthUrl, hostPort, containerPort], {
       detached: true,
       stdio: ['ignore', 'pipe', 'pipe'],
       env,
@@ -145,8 +161,8 @@ function triggerRollback(repoName, deploymentId, hostPort, containerPort, health
 
   fs.mkdirSync(logDir, { recursive: true });
   const stream = fs.createWriteStream(logFile, { flags: 'a' });
-  child.stdout.pipe(stream);
-  child.stderr.pipe(stream);
+  pipeTagged(child.stdout, stream, deploymentId);
+  pipeTagged(child.stderr, stream, deploymentId);
 
   let exited = false;
 

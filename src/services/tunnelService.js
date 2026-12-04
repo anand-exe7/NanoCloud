@@ -30,7 +30,8 @@ class TunnelError extends Error {
   constructor(code, message) { super(message); this.name = 'TunnelError'; this.code = code; } // INVALID | UNAVAILABLE | NO_TARGET | QUARANTINED | FAILED
 }
 
-const URL_RE = /https:\/\/[a-z0-9-]+\.trycloudflare\.com/i;
+// Exclude Cloudflare's own API endpoint (api.trycloudflare.com) which appears in retry/error logs.
+const URL_RE = /https:\/\/(?!api\.)[a-z0-9-]+\.trycloudflare\.com/i;
 const DEFAULT_HOURS = 24;
 const MAX_HOURS = 168;
 const START_TIMEOUT_MS = Number(process.env.TUNNEL_START_TIMEOUT_MS) || 30000;
@@ -74,7 +75,7 @@ function targetFor(repo) {
   if (!Number.isInteger(port) || port < 1 || port > 65535) {
     throw new TunnelError('NO_TARGET', 'This app has no port on this server yet: deploy it once first');
   }
-  return { url: `http://127.0.0.1:${port}`, host: null, via: 'port' };
+  return { url: `http://${process.env.HEALTH_HOST || '127.0.0.1'}:${port}`, host: null, via: 'port' };
 }
 
 function isQuarantined(repo) { return fs.existsSync(path.join(config.REPOS_BASE_PATH, repo, 'quarantined.txt')); }

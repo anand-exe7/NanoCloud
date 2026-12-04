@@ -130,7 +130,7 @@ if [ "$SAFE_ROLLOUT" = "1" ] && [ -f "$ACTIVE_CONTAINER_FILE" ]; then
             CAND_OK=1
             docker run "${RUN_OPTS[@]}" "$IMAGE_TAG" >/dev/null || CAND_OK=0
             if [ "$CAND_OK" = "1" ]; then
-                ./verify.sh "$REPO_NAME" "$DEPLOYMENT_ID" "http://localhost:$CAND_PORT$HEALTH_PATH" || CAND_OK=0
+                ./verify.sh "$REPO_NAME" "$DEPLOYMENT_ID" "http://${HEALTH_HOST:-localhost}:$CAND_PORT$HEALTH_PATH" || CAND_OK=0
             fi
             cleanup_candidate
             trap - EXIT
@@ -161,6 +161,8 @@ if [ -f "$ACTIVE_CONTAINER_FILE" ]; then
     fi
 else
     log_info "No active container found. First deployment."
+    # Clean up any leftover failed container from a previous aborted first deploy.
+    docker rm -f "$REPO_NAME" >/dev/null 2>&1 || true
 fi
 
 build_run_opts "$REPO_NAME" "$HOST_PORT" "$CONTAINER_PORT" "$ENV_FILE"

@@ -50,7 +50,11 @@ export default function AppDetailPage() {
   const { name } = router.query
   const [app, setApp] = useState(null)
   const [deployments, setDeployments] = useState([])
-  const [envVars, setEnvVars] = useState({})
+  const [envVars, setEnvVars] = useState([])
+  const [envKey, setEnvKey] = useState('')
+  const [envValue, setEnvValue] = useState('')
+  const [envBusy, setEnvBusy] = useState(false)
+  const [envError, setEnvError] = useState('')
   const [domains, setDomains] = useState([])
   const [selectedTab, setTab] = useState('overview')
   const [loading, setLoading] = useState(true)
@@ -59,7 +63,8 @@ export default function AppDetailPage() {
   useEffect(() => {
     const t = router.query.tab
     if (typeof t === 'string' && TAB_IDS.includes(t)) setTab(t)
-  }, [router.query.tab])
+    if (typeof router.query.key === 'string' && router.query.key) setEnvKey(router.query.key)
+  }, [router.query.tab, router.query.key])
 
   const decodedName = name ? decodeURIComponent(name) : ''
 
@@ -78,19 +83,43 @@ export default function AppDetailPage() {
     })
   }, [decodedName])
 
+  const loadEnvVars = () => {
+    if (!decodedName) return
+    api.listEnvVars(decodedName)
+      .then(list => setEnvVars(Array.isArray(list) ? list : []))
+      .catch(() => setEnvVars([]))
+  }
+
   // Fetch env vars when tab changes to env
   useEffect(() => {
-    if (selectedTab === 'env' && decodedName && Object.keys(envVars).length === 0) {
-      api.getSettings()
-        .then(d => { if (d?.env_vars) setEnvVars(d.env_vars) })
-        .catch(() => {})
-    }
+    if (selectedTab === 'env' && decodedName) loadEnvVars()
   }, [selectedTab, decodedName])
+
+  const saveEnvVar = async (e) => {
+    e.preventDefault()
+    if (!envKey.trim()) return
+    setEnvBusy(true); setEnvError('')
+    try {
+      await api.setEnvVar(decodedName, envKey.trim(), envValue)
+      setEnvKey(''); setEnvValue('')
+      loadEnvVars()
+    } catch (err) { setEnvError(err.message) }
+    setEnvBusy(false)
+  }
+
+  const removeEnvVar = async (key) => {
+    if (!confirm(`Delete environment variable ${key}?`)) return
+    try {
+      await api.deleteEnvVar(decodedName, key)
+      loadEnvVars()
+    } catch (err) { setEnvError(err.message) }
+  }
 
   const triggerDeploy = async () => {
     try {
       await api.triggerDeploy(decodedName, { branch: 'main' })
       alert('Deployment triggered!')
+      api.listAppDeployments(decodedName).then(deps => { if (Array.isArray(deps)) setDeployments(deps) }).catch(() => {})
     } catch (err) { alert(err.message) }
   }
 
@@ -167,28 +196,32 @@ export default function AppDetailPage() {
           {deployments.length === 0 ? (
             <p className="text-muted">No deployments yet.</p>
           ) : (
-            deployments.map(d => (
+            deployments.map(d => {
+              const depId = d.deployment_id || d.id
+              const depState = d.state || d.status || 'pending'
+              return (
               <Link
-                key={d.id}
-                href={`/dashboard/apps/${encodeURIComponent(decodedName)}/deployments/${d.id}`}
+                key={depId}
+                href={`/dashboard/apps/${encodeURIComponent(decodedName)}/deployments/${encodeURIComponent(depId)}`}
                 className="app-card"
                 style={{ marginBottom: 'var(--space-2)' }}
               >
                 <div className="app-card-info" style={{ flex: 1 }}>
                   <div style={{ display: 'flex', gap: 'var(--space-2)', alignItems: 'center' }}>
-                    <StatusBadge status={d.status || 'pending'} />
+                    <StatusBadge status={depState} />
                     <span className="text-mono">{d.branch || 'main'}</span>
                     <span className="text-mono text-xs">{(d.commit_hash || d.commit || '').slice(0, 7)}</span>
                   </div>
                   <div className="text-xs text-muted">{d.created_at ? formatDate(d.created_at) : ''}</div>
                 </div>
-                {can('app.deploy', decodedName) && (
-                  <button className="btn btn-ghost btn-sm" onClick={(e) => { e.preventDefault(); rollback(d.id) }}>
+                {can('app.deploy', decodedName) && depState === 'SUCCESS' && (
+                  <button className="btn btn-ghost btn-sm" onClick={(e) => { e.preventDefault(); rollback(depId) }}>
                     Rollback
                   </button>
                 )}
               </Link>
-            ))
+              )
+            })
           )}
         </Card>
       )}
@@ -216,13 +249,24 @@ export default function AppDetailPage() {
 
       {tab === 'env' && (
         <Card title="Environment Variables">
-          {Object.keys(envVars).length === 0 ? (
+          {can('app.env.write', decodedName) && (
+            <form onSubmit={saveEnvVar} style={{ display: 'flex', gap: 'var(--space-2)', marginBottom: 'var(--space-3)', flexWrap: 'wrap' }}>
+              <input type="text" className="form-input" placeholder="KEY_NAME" value={envKey} onChange={e => setEnvKey(e.target.value)} style={{ flex: '1 1 160px' }} />
+              <input type="password" className="form-input" placeholder="Value" value={envValue} onChange={e => setEnvValue(e.target.value)} style={{ flex: '2 1 220px' }} />
+              <button type="submit" className="btn btn-primary btn-sm" disabled={envBusy || !envKey.trim()}>{envBusy ? 'Saving...' : 'Save'}</button>
+            </form>
+          )}
+          {envError && <p className="text-danger text-sm" style={{ marginBottom: 'var(--space-2)' }}>{envError}</p>}
+          {envVars.length === 0 ? (
             <p className="text-muted">No environment variables configured.</p>
           ) : (
-            Object.entries(envVars).map(([k, v]) => (
-              <div key={k} style={{ display: 'flex', gap: 'var(--space-2)', padding: 'var(--space-2) 0', borderBottom: '1px solid var(--border)' }}>
-                <code style={{ flex: 1 }}>{k}</code>
-                <code className="text-muted">{'•'.repeat(String(v).length)}</code>
+            envVars.map(v => (
+              <div key={v.key} style={{ display: 'flex', gap: 'var(--space-2)', alignItems: 'center', padding: 'var(--space-2) 0', borderBottom: '1px solid var(--border)' }}>
+                <code style={{ flex: 1 }}>{v.key}</code>
+                <code className="text-muted">{v.value || '••••••••'}</code>
+                {can('app.env.write', decodedName) && (
+                  <button className="btn btn-ghost btn-sm" onClick={() => removeEnvVar(v.key)}>Delete</button>
+                )}
               </div>
             ))
           )}

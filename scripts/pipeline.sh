@@ -12,7 +12,7 @@ HEALTH_PATH="${7:-}"
 ENV_FILE="${8:-}"
 BRANCH="${9:-main}"
 
-HEALTH_URL="http://localhost:$HOST_PORT$HEALTH_PATH"
+HEALTH_URL="http://${HEALTH_HOST:-localhost}:$HOST_PORT$HEALTH_PATH"
 
 IS_PREVIEW=false
 if [ "$BRANCH" != "main" ]; then

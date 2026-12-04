@@ -1,8 +1,9 @@
-const basePath = '/sentinel'
+const isVercel = Boolean(process.env.VERCEL)
+const basePath = isVercel ? '' : '/sentinel'
 
 /** @type {import('next').NextConfig} */
 const nextConfig = {
-  output: 'export',
+  ...(isVercel ? {} : { output: 'export' }),
   basePath,
   assetPrefix: basePath,
   images: { unoptimized: true },

@@ -123,6 +123,7 @@ const TABLE = [
   ['GET', '/deployments/:id/logs/stream', { perm: 'app.view', app: repoOfDeployment('id'), sse: true }],
 
   // ---- app: deploy -----------------------------------------------------------------------------------------------
+  ['POST', '/apps/:repoName/deploy', app('app.deploy')],
   ['POST', '/apps/:repoName/deployments/:deploymentId/rollback', app('app.deploy')],
   ['POST', '/apps/:repoName/rollback', app('app.deploy')],
   ['POST', '/apps/:repoName/deployments/:deploymentId/rollback-token', app('app.deploy')],
