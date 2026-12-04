@@ -38,9 +38,17 @@ function Action({ repoName, action }) {
 
 export default function FixSuggestions({ repoName, suggestions }) {
   const list = Array.isArray(suggestions) ? suggestions : []
-  if (list.length === 0) return null
+  if (list.length === 0) {
+    return (
+      <Card title="Failure Playbooks (likely cause & fix)">
+        <p className="text-sm text-muted" style={{ margin: 0 }}>
+          Checked 6 playbooks (Out of memory, Port mismatch, Database unreachable, Missing env var, Missing module, Permission denied) — no specific pattern matched these crash logs. Inspect the captured log lines below for details.
+        </p>
+      </Card>
+    )
+  }
   return (
-    <Card title="Likely cause and fix">
+    <Card title="Failure Playbooks (likely cause & fix)">
       {list.map((s, i) => (
         <div key={s.id || i} style={{ padding: 'var(--space-2) 0', borderTop: i ? '1px solid var(--border)' : 'none' }}>
           <div style={{ display: 'flex', gap: 'var(--space-2)', alignItems: 'center' }}>

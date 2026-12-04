@@ -22,6 +22,7 @@ run node test/unit/chaos_api.test.js
 run node test/unit/versions_api.test.js
 run node test/unit/flightRecorder.test.js
 run node test/unit/failurePlaybooks.test.js
+run node test/unit/cli.test.js
 run node test/unit/alerts.test.js
 run node test/unit/encryption.test.js
 run node test/unit/auditChain.test.js

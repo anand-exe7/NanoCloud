@@ -1,0 +1,26 @@
+{
+  "name": "sentinel-cloud",
+  "version": "1.0.0",
+  "description": "One-command CLI for Sentinel self-hosted mini-cloud (start server, deploy GitHub repos, stream logs, tunnels, autopsies, rollback)",
+  "license": "MIT",
+  "bin": {
+    "sentinel": "./bin/sentinel.js",
+    "sentinel-cloud": "./bin/sentinel.js"
+  },
+  "files": [
+    "bin/",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "keywords": [
+    "sentinel",
+    "self-hosted",
+    "paas",
+    "docker",
+    "deploy",
+    "cli",
+    "cloudflare-tunnel"
+  ]
+}

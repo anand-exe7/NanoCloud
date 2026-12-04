@@ -19,26 +19,60 @@ import { formatDate, timeAgo } from '../../../lib/utils'
 const TAB_IDS = ['overview', 'deployments', 'strategy', 'public', 'versions', 'logs', 'autopsies', 'preflight', 'alerts', 'security', 'access', 'env', 'domains', 'settings']
 
 // Crash history of the app, newest first. Each row opens the autopsy page.
-function AutopsyList({ repoName }) {
+function AutopsyList({ repoName, canCheck }) {
   const [list, setList] = useState(null)
-  useEffect(() => {
+  const [checking, setChecking] = useState(false)
+  const [checkMsg, setCheckMsg] = useState('')
+
+  const load = () => {
     api.listAutopsies(repoName).then(l => setList(Array.isArray(l) ? l : [])).catch(() => setList([]))
-  }, [repoName])
+  }
+  useEffect(() => { load() }, [repoName])
+
+  const runCheck = async () => {
+    setChecking(true); setCheckMsg('')
+    try {
+      const res = await api.post(`/apps/${encodeURIComponent(repoName)}/crashes`, {})
+      if (res && res.id) {
+        setCheckMsg(`Crash detected (${res.reason}) — recorded autopsy ${res.id}.`)
+        load()
+      } else {
+        setCheckMsg('Container is healthy — no crash detected.')
+      }
+    } catch (e) { setCheckMsg(e.message) } finally { setChecking(false) }
+  }
+
   if (list === null) return <Card title="Crash autopsies"><LoadingState /></Card>
   return (
-    <Card title="Crash autopsies">
-      {list.length === 0 ? <p className="text-muted">No crashes recorded. If the app crashes, Sentinel saves what happened here.</p> : list.map(a => (
+    <Card title={`Crash autopsies (${list.length})`} actions={
+      <div style={{ display: 'flex', gap: 'var(--space-2)' }}>
+        <button className="btn btn-ghost btn-sm" onClick={load}>Refresh</button>
+        {canCheck && <button className="btn btn-outline btn-sm" onClick={runCheck} disabled={checking}>{checking ? 'Checking…' : 'Check container now'}</button>}
+      </div>
+    }>
+      {checkMsg && <p className="text-xs text-muted" style={{ marginBottom: 'var(--space-2)' }}>{checkMsg}</p>}
+      {list.length === 0 ? <p className="text-muted">No crashes recorded yet. When the app crashes (OOM, restart loop, non-zero exit, or failed health checks), Sentinel automatically captures logs, commit diff, and playbook fixes here.</p> : list.map(a => {
+        const sugCount = Array.isArray(a.suggestions) ? a.suggestions.length : 0
+        return (
         <Link key={a.id} href={`/dashboard/apps/${encodeURIComponent(repoName)}/autopsy?id=${encodeURIComponent(a.id)}`} className="app-card" style={{ marginBottom: 'var(--space-2)' }}>
-          <div className="app-card-info" style={{ flex: 1 }}>
+          <div className="app-card-info" style={{ flex: 1, display: 'grid', gap: 4 }}>
             <div style={{ display: 'flex', gap: 'var(--space-2)', alignItems: 'center', flexWrap: 'wrap' }}>
               <span className="badge badge-danger">{String(a.reason).replace('_', ' ')}</span>
+              {a.exit_code != null && <span className="badge badge-default text-mono">exit {a.exit_code}</span>}
+              {a.oom_killed && <span className="badge badge-danger">OOM</span>}
               {a.drill && <span className="badge badge-info">DRILL</span>}
-              <span className={`badge badge-${a.rollback_status === 'success' ? 'success' : 'default'}`}>rollback: {a.rollback_status}</span>
+              <span className={`badge badge-${a.rollback_status === 'success' ? 'success' : a.rollback_status === 'failed' ? 'danger' : 'default'}`}>rollback: {a.rollback_status}</span>
+              {sugCount > 0 && <span className="badge badge-warning">{sugCount} playbook fix{sugCount > 1 ? 'es' : ''}</span>}
             </div>
-            <div className="text-xs text-muted">{a.detected_at ? formatDate(a.detected_at) : ''}</div>
+            <div className="text-xs text-muted" style={{ display: 'flex', gap: 'var(--space-3)', flexWrap: 'wrap' }}>
+              <code className="text-mono">{a.id}</code>
+              <span>{a.detected_at ? formatDate(a.detected_at) : ''}</span>
+              {a.rolled_back_to && <span>→ restored <code className="text-mono">{a.rolled_back_to}</code></span>}
+            </div>
           </div>
         </Link>
-      ))}
+        )
+      })}
     </Card>
   )
 }
@@ -243,12 +277,12 @@ export default function AppDetailPage() {
       {tab === 'public' && <PublicUrl repoName={decodedName} />}
       {tab === 'versions' && <VersionList repoName={decodedName} />}
       {tab === 'logs' && <LogsTab repoName={decodedName} />}
-      {tab === 'autopsies' && <AutopsyList repoName={decodedName} />}
+      {tab === 'autopsies' && <AutopsyList repoName={decodedName} canCheck={can('app.admin', decodedName)} />}
       {tab === 'preflight' && (
         <PreflightReport
           repoName={decodedName}
-          deploymentId={deployments[0]?.id || deployments[0]?.deployment_id}
-          onAddVariable={() => setTab('env')}
+          deploymentId={(deployments.find(d => d.branch !== 'rollback') || deployments[0])?.deployment_id || deployments[0]?.id}
+          onAddVariable={(key) => { if (key) setEnvKey(key); setTab('env') }}
         />
       )}
       {tab === 'alerts' && <AlertSettings repoName={decodedName} />}
