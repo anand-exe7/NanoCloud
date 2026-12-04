@@ -1,11 +1,9 @@
 // Server logs (owner only): Sentinel, pipeline, nginx, Docker and container logs of this server in one view.
 // Data: GET /nodelogs (filters, live tail with after_id), GET /nodelogs/summary, GET /nodelogs/download, POST /nodelogs/collect.
 import { useState, useEffect, useCallback, useRef } from 'react'
-import { Download, Search, Radio, Info } from 'lucide-react'
-import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
+import { Download, Search, Radio, TriangleAlert, ChevronDown, ArrowDown } from 'lucide-react'
 import AdminLayout from '@/components/shell/AppShell'
 import { PageHeader, PageLoading, NoAccess, ErrorAlert } from '@/components/shell/parts'
-import { Card } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
@@ -15,10 +13,21 @@ import api from '@/lib/api'
 import { useAuth, useGuard } from '@/lib/AuthContext'
 
 const SOURCES = [['', 'All'], ['sentinel', 'Sentinel'], ['pipeline', 'Pipeline'], ['nginx', 'nginx'], ['docker', 'Docker'], ['container', 'Containers'], ['process', 'Process']]
-const LEVEL = { error: 'text-red-600', warn: 'text-amber-600', info: 'text-muted-foreground' }
+const LEVEL = { error: 'bg-[#FF8A75]/15 text-[#FF8A75]', warn: 'bg-[#F2C46D]/15 text-[#F2C46D]', info: 'text-[#8F8B80]' }
+const SOURCE_TONE = { pipeline: 'text-[#7FB8FF]', nginx: 'text-[#9BE3A5]', docker: 'text-[#C9A7FF]', container: 'text-[#FFB27F]', sentinel: 'text-[#E8E4DA]', process: 'text-[#E8E4DA]' }
+// Pipeline lines repeat "[time] [LEVEL] [deploy-id]" inside the message; the columns already show that.
+const PREFIX = /^\[\d{4}-\d\d-\d\dT[^\]]+\]\s+\[\w+\]\s+(?:\[[^\]]*\]\s+)?/
+// Why a source could not be read, in plain words.
+const why = (reason = '') => (/docker\.sock|docker API|daemon/i.test(reason) ? 'Docker is not running'
+  : /not found|ENOENT/i.test(reason) ? 'log file not found on this machine' : reason)
 const EMPTY = { source: '', level: '', app: '', q: '' }
 const ALL = '__all'
-const time = (iso) => { try { return new Date(iso).toLocaleString('en-GB', { month: 'short', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' }) } catch { return iso } }
+const time = (iso) => {
+  const d = new Date(iso)
+  if (isNaN(d)) return iso
+  const t = d.toLocaleTimeString([], { hour12: false })
+  return d.toDateString() === new Date().toDateString() ? t : `${d.toLocaleDateString([], { day: '2-digit', month: 'short' })} ${t}`
+}
 
 export default function NodeLogsPage() {
   const { user, loading: authLoading } = useGuard()
@@ -31,6 +40,7 @@ export default function NodeLogsPage() {
   const [live, setLive] = useState(false)
   const [more, setMore] = useState(true)
   const [error, setError] = useState('')
+  const [showWhy, setShowWhy] = useState(false)
   const box = useRef(null)
   const linesRef = useRef([])
   linesRef.current = lines || []
@@ -134,32 +144,55 @@ export default function NodeLogsPage() {
 
       <ErrorAlert>{error}</ErrorAlert>
       {unread.length > 0 && (
-        <Alert className="mb-4">
-          <Info />
-          <AlertTitle>{unread.length} source{unread.length === 1 ? '' : 's'} could not be read</AlertTitle>
-          <AlertDescription>
-            <ul className="mt-1 list-disc space-y-0.5 pl-4 text-xs">
-              {unread.map(([k, s]) => <li key={k}><span className="font-medium">{k.replace('_', ' ')}</span>: {s.reason}</li>)}
+        <div className="mb-4 rounded-lg border border-warning/30 bg-warning-soft px-4 py-2.5 text-sm">
+          <button type="button" onClick={() => setShowWhy(v => !v)} className="flex w-full items-center gap-2 text-left">
+            <TriangleAlert className="size-4 shrink-0 text-warning" />
+            <span className="flex-1">
+              <span className="font-medium">{unread.length} source{unread.length === 1 ? '' : 's'} not available: </span>
+              <span className="text-muted-foreground">{[...new Set(unread.map(([, st]) => why(st.reason)))].join(' · ')}</span>
+            </span>
+            <ChevronDown className={cn('size-4 shrink-0 text-muted-foreground transition-transform', showWhy && 'rotate-180')} />
+          </button>
+          {showWhy && (
+            <ul className="mt-2 grid gap-1 border-t border-warning/20 pt-2 text-xs">
+              {unread.map(([k, st]) => (
+                <li key={k} className="grid gap-0.5 sm:grid-cols-[8rem_1fr]">
+                  <span className="font-medium">{k.replace('_', ' ')}</span>
+                  <span className="break-words font-mono text-muted-foreground">{st.reason}</span>
+                </li>
+              ))}
             </ul>
-          </AlertDescription>
-        </Alert>
+          )}
+        </div>
       )}
 
-      <Card className="py-0">
+      <div className="overflow-hidden rounded-xl border bg-[#121210] shadow-sm">
+        <div className="flex items-center justify-between gap-3 border-b border-white/10 px-4 py-2 text-xs text-[#8F8B80]">
+          <span>{lines.length} line{lines.length === 1 ? '' : 's'}{active ? ' matching your filters' : ''}</span>
+          <span className="flex items-center gap-3">
+            {live && <span className="flex items-center gap-1.5 text-[#9BE3A5]"><span className="size-1.5 animate-pulse rounded-full bg-[#9BE3A5]" /> following</span>}
+            <button type="button" onClick={scrollDown} className="flex items-center gap-1 hover:text-white"><ArrowDown className="size-3.5" /> Latest</button>
+          </span>
+        </div>
         <div ref={box} role="log" aria-live={live ? 'polite' : 'off'}
-          className="h-[62vh] min-h-80 overflow-auto p-4 font-mono text-xs leading-relaxed">
-          {more && lines.length > 0 && <Button variant="ghost" size="sm" onClick={older} className="mb-2">Load older lines</Button>}
-          {lines.length === 0 && <p className="text-muted-foreground">No lines yet{active ? ' for these filters' : ''}. Lines are collected every 15 seconds.</p>}
+          className="h-[62vh] min-h-80 overflow-auto py-2 font-mono text-xs leading-relaxed text-[#E8E4DA]">
+          {more && lines.length > 0 && (
+            <div className="px-4 pb-2"><button type="button" onClick={older} className="rounded-md border border-white/15 px-2.5 py-1 text-[#8F8B80] hover:text-white">Load older lines</button></div>
+          )}
+          {lines.length === 0 && <p className="px-4 text-[#8F8B80]">No lines yet{active ? ' for these filters' : ''}. Lines are collected every 15 seconds.</p>}
           {lines.map(l => (
-            <div key={l.id} className="flex gap-3 whitespace-pre-wrap break-words py-px">
-              <span className="shrink-0 text-muted-foreground">{time(l.at)}</span>
-              <span className={cn('w-10 shrink-0 uppercase', LEVEL[l.level])}>{l.level}</span>
-              <span className="shrink-0 text-muted-foreground">{l.source}{l.app ? `/${l.app}` : ''}</span>
-              <span className={cn(l.level === 'error' && 'text-red-600')}>{l.message}</span>
+            <div key={l.id} className={cn('grid grid-cols-[5.5rem_3.25rem_minmax(0,9rem)_1fr] items-baseline gap-3 px-4 py-0.5 hover:bg-white/5',
+              l.level === 'error' && 'bg-[#FF8A75]/[0.06]')}>
+              <span className="text-[#8F8B80] tabular-nums" title={l.at}>{time(l.at)}</span>
+              <span className={cn('rounded px-1 text-center text-[10px] font-semibold uppercase', LEVEL[l.level])}>{l.level}</span>
+              <span className={cn('truncate', SOURCE_TONE[l.source] || 'text-[#E8E4DA]')} title={`${l.source}${l.app ? `/${l.app}` : ''}`}>
+                {l.source}{l.app ? <span className="text-[#8F8B80]">/{l.app}</span> : ''}
+              </span>
+              <span className={cn('min-w-0 break-words whitespace-pre-wrap', l.level === 'error' && 'text-[#FF8A75]')}>{String(l.message).replace(PREFIX, '')}</span>
             </div>
           ))}
         </div>
-      </Card>
+      </div>
     </AdminLayout>
   )
 }

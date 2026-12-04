@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import Link from 'next/link'
 import { motion, useScroll, useTransform } from 'framer-motion'
-import { ArrowUpRight, ArrowDown } from 'lucide-react'
+import { ArrowUpRight, ArrowDown, Check, Copy, Sparkles } from 'lucide-react'
 import FlightDeck from './FlightDeck'
 import RadarField from './RadarField'
 import { BigRedButton } from './Chaos'
@@ -163,6 +163,111 @@ function Clock() {
   return <span className="tabular-nums">{t ?? '--:--:--'} UTC</span>
 }
 
+/* ─────────────────────────  Hero deck  ─────────────────────────
+   Live cards floating around the big red button: a deploy ticking through
+   its steps, an uptime card, and a crash-then-rollback toast.        */
+
+const STEPS = ['Pre-flight Guard', 'docker build', 'Health 3/3', 'Live']
+
+function useLoop(ms, n) {
+  const [i, setI] = useState(0)
+  useEffect(() => { const id = setInterval(() => setI((x) => (x + 1) % n), ms); return () => clearInterval(id) }, [ms, n])
+  return i
+}
+
+function Float({ children, className, delay = 0, y = 8 }) {
+  return (
+    <motion.div
+      initial={{ opacity: 0, scale: 0.9 }}
+      animate={{ opacity: 1, scale: 1, y: [0, -y, 0] }}
+      transition={{ opacity: { duration: 0.6, delay }, scale: { duration: 0.6, delay }, y: { duration: 5 + delay, repeat: Infinity, ease: 'easeInOut', delay } }}
+      className={`absolute rounded-2xl border border-paper/15 bg-[#1c1c19]/85 backdrop-blur-md shadow-[0_20px_50px_-15px_rgba(0,0,0,0.8)] ${className}`}
+    >
+      {children}
+    </motion.div>
+  )
+}
+
+function DeployCard() {
+  const step = useLoop(900, STEPS.length + 3)
+  return (
+    <div className="w-[230px] p-4">
+      <div className="flex items-center justify-between font-mono text-[10px] uppercase tracking-wider text-paper/50">
+        <span>deploy · storefront</span><span className="text-paper/70">a41f2c9</span>
+      </div>
+      <ul className="mt-3 space-y-1.5 font-mono text-[12px]">
+        {STEPS.map((st, i) => {
+          const done = i < step
+          const now = i === step
+          return (
+            <li key={st} className={`flex items-center gap-2 transition-colors ${done ? 'text-paper' : now ? 'text-paper/80' : 'text-paper/30'}`}>
+              <span className={`grid place-items-center w-4 h-4 rounded-full border ${done ? 'bg-go border-go' : now ? 'border-signal' : 'border-paper/25'}`}>
+                {done ? <Check className="w-2.5 h-2.5 text-white" strokeWidth={4} /> : now ? <span className="w-1.5 h-1.5 rounded-full bg-signal animate-ping" /> : null}
+              </span>
+              {st}
+            </li>
+          )
+        })}
+      </ul>
+      <div className="mt-3 h-1 rounded-full bg-paper/10 overflow-hidden">
+        <motion.div animate={{ width: `${Math.min(100, (step / STEPS.length) * 100)}%` }} transition={{ duration: 0.5, ease }} className="h-full bg-signal" />
+      </div>
+    </div>
+  )
+}
+
+function UptimeCard() {
+  const n = useLoop(1400, 1000)
+  const bars = Array.from({ length: 16 }, (_, i) => 30 + ((i * 37 + n * 13) % 60))
+  return (
+    <div className="w-[190px] p-4">
+      <div className="font-mono text-[10px] uppercase tracking-wider text-paper/50">api · uptime</div>
+      <div className="mt-1 font-display text-2xl font-extrabold text-paper">99.98%</div>
+      <div className="mt-2 flex items-end gap-[3px] h-8">
+        {bars.map((h, i) => (
+          <motion.span key={i} animate={{ height: `${h}%` }} transition={{ duration: 0.6, ease }} className={`flex-1 rounded-sm ${i === 11 ? 'bg-signal' : 'bg-go/80'}`} />
+        ))}
+      </div>
+      <div className="mt-2 font-mono text-[10px] text-paper/50">p95 42ms · 0 humans paged</div>
+    </div>
+  )
+}
+
+const TOASTS = [
+  ['✕', 'text-signal', 'api v18 · exit 137 OOMKilled'],
+  ['↺', 'text-go', 'Rolled back to v17 in 4.1s'],
+  ['●', 'text-go', 'Autopsy saved · alert → #ops'],
+]
+
+function ToastCard() {
+  const i = useLoop(2200, TOASTS.length)
+  const [icon, tone, text] = TOASTS[i]
+  return (
+    <div className="w-[250px] px-4 py-3">
+      <motion.div key={i} initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.35 }} className="flex items-center gap-3 font-mono text-[12px] text-paper">
+        <span className={`grid place-items-center w-7 h-7 rounded-full bg-paper/10 font-bold ${tone}`}>{icon}</span>
+        {text}
+      </motion.div>
+    </div>
+  )
+}
+
+function CliChip() {
+  const [copied, setCopied] = useState(false)
+  const copy = async () => {
+    try { await navigator.clipboard.writeText('npx sentinel-cloud up'); setCopied(true); setTimeout(() => setCopied(false), 1600) } catch {}
+  }
+  return (
+    <button type="button" onClick={copy}
+      className="inline-flex items-center gap-2 rounded-full border border-paper/25 px-4 py-2.5 font-mono text-[13px] text-paper/80 hover:border-paper hover:text-paper transition-colors">
+      <span className="text-signal">$</span> npx sentinel-cloud up
+      {copied ? <Check className="w-3.5 h-3.5 text-go" /> : <Copy className="w-3.5 h-3.5 opacity-60" />}
+    </button>
+  )
+}
+
+const PROOF = [['4.1s', 'auto-rollback'], ['3×', 'health checks first'], ['6', 'failure playbooks'], ['0', 'YAML files']]
+
 export function Hero() {
   const sectionRef = useRef(null)
   const buttonRef = useRef(null)
@@ -202,15 +307,35 @@ export function Hero() {
         </motion.div>
 
         <div className="flex-1 grid lg:grid-cols-[1fr_auto] items-center gap-10 lg:gap-6 py-10 lg:py-6">
-          <Headline />
+          <div>
+            <motion.a
+              href="#cli"
+              initial={{ opacity: 0, y: -8 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.6, delay: 0.3, ease }}
+              className="group mb-6 inline-flex items-center gap-2 rounded-full border border-paper/20 bg-paper/5 py-1 pl-1 pr-3 text-[13px] text-paper/80 hover:border-signal hover:text-paper transition-colors"
+            >
+              <span className="inline-flex items-center gap-1 rounded-full bg-signal px-2 py-0.5 text-[11px] font-bold text-white"><Sparkles className="w-3 h-3" /> New</span>
+              Deploy from your terminal with the sentinel-cloud CLI
+              <ArrowUpRight className="w-3.5 h-3.5 transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5" />
+            </motion.a>
+            <Headline />
+          </div>
           <motion.div
             initial={{ opacity: 0, scale: 0.6, rotate: -30 }}
             animate={{ opacity: 1, scale: 1, rotate: 0 }}
             transition={{ type: 'spring', stiffness: 120, damping: 14, delay: 0.7 }}
             className="relative justify-self-center lg:justify-self-end lg:self-end lg:mb-2"
           >
+            {/* glow and the floating live cards (large screens only) */}
+            <div aria-hidden="true" className="absolute inset-[-30%] rounded-full bg-[radial-gradient(circle,rgba(255,79,0,0.35),transparent_60%)] blur-2xl" />
+            <div className="hidden xl:block">
+              <Float className="-left-[270px] -top-[120px]" delay={1.1}><DeployCard /></Float>
+              <Float className="-right-[20px] -top-[190px]" delay={1.4} y={10}><UptimeCard /></Float>
+              <Float className="-left-[200px] -bottom-[40px]" delay={1.7} y={6}><ToastCard /></Float>
+            </div>
             <BigRedButton innerRef={buttonRef} />
-            <div className="absolute -left-2 sm:-left-40 -top-6 sm:top-6 hidden sm:block font-mono text-[12px] text-paper/60 text-right leading-snug">
+            <div className="absolute -left-2 sm:-left-40 -top-6 sm:top-6 hidden sm:block xl:hidden font-mono text-[12px] text-paper/60 text-right leading-snug">
               crash our site.
               <br />
               watch it heal.
@@ -232,6 +357,14 @@ export function Hero() {
             Paste a GitHub link, get a live HTTPS URL on your own server. When a release crashes, Sentinel{' '}
             <span className="text-paper font-semibold">records why</span>, <span className="text-paper font-semibold">rolls back</span> and{' '}
             <span className="text-paper font-semibold">pings your team</span>. Before you wake up.
+            <span className="mt-6 grid grid-cols-4 gap-4 border-t border-paper/10 pt-5">
+              {PROOF.map(([v, l]) => (
+                <span key={l} className="block">
+                  <span className="block font-display text-2xl md:text-3xl font-extrabold text-paper tracking-tight">{v}</span>
+                  <span className="block font-mono text-[10.5px] uppercase tracking-wider text-paper/45 leading-tight mt-1">{l}</span>
+                </span>
+              ))}
+            </span>
           </motion.p>
           <motion.div
             initial={{ opacity: 0, y: 16 }}
@@ -240,6 +373,10 @@ export function Hero() {
             className="md:justify-self-end w-full max-w-xl"
           >
             <RepoLauncher dark />
+            <div className="mt-4 flex flex-wrap items-center gap-3 md:justify-end">
+              <span className="font-mono text-[11px] uppercase tracking-wider text-paper/40">or self-host in one line</span>
+              <CliChip />
+            </div>
           </motion.div>
         </div>
       </motion.div>

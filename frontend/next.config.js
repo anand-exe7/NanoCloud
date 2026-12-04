@@ -8,6 +8,8 @@ const nextConfig = {
   assetPrefix: basePath,
   images: { unoptimized: true },
   trailingSlash: false,
+  // The dev-only "N" badge sits on top of the sidebar's user menu.
+  devIndicators: false,
   distDir: '.next',
   env: {
     NEXT_PUBLIC_BASE_PATH: basePath,

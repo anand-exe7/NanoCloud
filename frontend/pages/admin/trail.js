@@ -1,9 +1,11 @@
 // Activity (owner only): who did what, to which app, from which IP, allowed or denied.
 // Data: GET /trail (filters), GET /trail/export (CSV / JSON), GET /audit-log/verify (log integrity).
 import { useState, useEffect, useCallback, Fragment } from 'react'
-import { Download, Search, ShieldCheck, ShieldAlert, ChevronRight } from 'lucide-react'
+import { Download, Search, ShieldCheck, ShieldAlert, ShieldOff, ChevronRight, SlidersHorizontal, Check, X, CircleAlert } from 'lucide-react'
 import AdminLayout from '@/components/shell/AppShell'
-import { PageHeader, PageLoading, NoAccess, ErrorAlert, when } from '@/components/shell/parts'
+import { PageHeader, PageLoading, NoAccess, ErrorAlert, when, utc } from '@/components/shell/parts'
+import { timeAgo } from '@/lib/utils'
+import { describe } from '@/lib/activity'
 import { Card } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
@@ -17,7 +19,14 @@ import api from '@/lib/api'
 import { useAuth, useGuard } from '@/lib/AuthContext'
 
 const PAGE = 50
-const RESULT = { success: ['Allowed', 'secondary'], denied: ['Denied', 'destructive'], failed: ['Failed', 'outline'] }
+const RESULT = { success: ['Allowed', 'success', Check], denied: ['Denied', 'danger', X], failed: ['Failed', 'warning', CircleAlert] }
+
+const ip = (v) => (!v ? '—' : v === '::1' || v === '127.0.0.1' || v === '::ffff:127.0.0.1' ? 'this computer' : v)
+const client = (ua = '') => {
+  const browser = /Edg\//.test(ua) ? 'Edge' : /Chrome\//.test(ua) ? 'Chrome' : /Firefox\//.test(ua) ? 'Firefox' : /Safari\//.test(ua) ? 'Safari' : /curl|node|axios/i.test(ua) ? 'Script / CLI' : 'Unknown client'
+  const os = /Mac OS X/.test(ua) ? 'macOS' : /Windows/.test(ua) ? 'Windows' : /Android/.test(ua) ? 'Android' : /iPhone|iPad/.test(ua) ? 'iOS' : /Linux/.test(ua) ? 'Linux' : ''
+  return os ? `${browser} on ${os}` : browser
+}
 const EMPTY = { user: '', app: '', result: '', action: '', ip: '', from: '', to: '' }
 const ALL = '__all'
 
@@ -27,14 +36,14 @@ function Integrity() {
   useEffect(() => { api.verifyAuditLog().then(setRes).catch(() => setRes(null)) }, [])
   if (!res) return null
   let icon = ShieldCheck; let text = `Log intact · ${res.checked} checked`; let tip = 'No entry was edited or removed from the middle of the log.'; let bad = false
-  if (res.enabled === false) { text = 'Tamper check off'; tip = 'Set AUDIT_CHAIN=1 on the server to turn it on.' }
+  if (res.enabled === false) { icon = ShieldOff; text = 'Tamper check: off'; tip = 'Set AUDIT_CHAIN=1 on the server so any edited or deleted entry is detected.' }
   else if (!res.intact) { icon = ShieldAlert; bad = true; text = res.first_broken_id != null ? `Tampered at #${res.first_broken_id}` : 'Entries missing'; tip = res.reason || 'The log does not match its hash chain.' }
   const Icon = icon
   return (
     <TooltipProvider>
       <Tooltip>
         <TooltipTrigger asChild>
-          <Badge variant={bad ? 'destructive' : 'outline'} className="h-9 gap-1.5 px-3"><Icon /> {text}</Badge>
+          <Badge variant={bad ? 'danger' : res.enabled === false ? 'secondary' : 'success'} className="h-9 cursor-help gap-1.5 px-3"><Icon /> {text}</Badge>
         </TooltipTrigger>
         <TooltipContent className="max-w-xs">{tip}</TooltipContent>
       </Tooltip>
@@ -64,6 +73,7 @@ export default function AdminTrailPage() {
   const [open, setOpen] = useState(null)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
+  const [more, setMore] = useState(false)
 
   const allowed = can('trail.view')
 
@@ -118,27 +128,34 @@ export default function AdminTrailPage() {
         <FilterSelect value={filters.app} onChange={setFilter('app')} placeholder="Any app" options={(choices.apps || []).map(a => [a, a])} />
         <FilterSelect value={filters.result} onChange={setFilter('result')} placeholder="Any result"
           options={[['success', 'Allowed'], ['denied', 'Denied'], ['failed', 'Failed']]} />
-        <Input className="w-full font-mono sm:w-36" placeholder="IP address" value={text.ip} maxLength={64}
-          onChange={e => setText(t => ({ ...t, ip: e.target.value }))} />
-        <Input type="date" className="w-full sm:w-40" aria-label="From (UTC)" value={filters.from} onChange={e => setFilter('from')(e.target.value)} />
-        <Input type="date" className="w-full sm:w-40" aria-label="To (UTC)" value={filters.to} onChange={e => setFilter('to')(e.target.value)} />
+        <Button type="button" variant={more || filters.ip || filters.from || filters.to ? 'secondary' : 'ghost'} onClick={() => setMore(v => !v)}><SlidersHorizontal /> More filters</Button>
+        {(more || filters.ip || filters.from || filters.to) && (
+          <div className="flex w-full flex-wrap items-center gap-2">
+            <Input className="w-full font-mono sm:w-40" placeholder="IP address" value={text.ip} maxLength={64}
+              onChange={e => setText(t => ({ ...t, ip: e.target.value }))} />
+            <span className="text-sm text-muted-foreground">From</span>
+            <Input type="date" className="w-full sm:w-40" aria-label="From (UTC)" value={filters.from} onChange={e => setFilter('from')(e.target.value)} />
+            <span className="text-sm text-muted-foreground">to</span>
+            <Input type="date" className="w-full sm:w-40" aria-label="To (UTC)" value={filters.to} onChange={e => setFilter('to')(e.target.value)} />
+          </div>
+        )}
         <button type="submit" className="sr-only">Search</button>
         {active && <Button type="button" variant="ghost" onClick={clear}>Clear</Button>}
       </form>
 
       <ErrorAlert>{error}</ErrorAlert>
 
-      <Card className="py-0">
+      <Card className="gap-0 py-0">
         <Table>
           <TableHeader>
             <TableRow>
               <TableHead className="w-8 pl-4" />
-              <TableHead>Time</TableHead>
               <TableHead>Who</TableHead>
-              <TableHead>Action</TableHead>
-              <TableHead>App</TableHead>
+              <TableHead>What</TableHead>
+              <TableHead className="hidden md:table-cell">App</TableHead>
               <TableHead>Result</TableHead>
-              <TableHead className="pr-6">IP</TableHead>
+              <TableHead className="hidden lg:table-cell">From</TableHead>
+              <TableHead className="pr-6 text-right">When</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
@@ -146,27 +163,48 @@ export default function AdminTrailPage() {
               <TableRow><TableCell colSpan={7} className="h-24 text-center text-muted-foreground">{active ? 'Nothing matches these filters.' : 'Nothing recorded yet.'}</TableCell></TableRow>
             )}
             {entries.map(e => {
-              const [label, variant] = RESULT[e.result] || [e.result, 'outline']
+              const [label, variant, Icon] = RESULT[e.result] || [e.result, 'secondary', CircleAlert]
               const isOpen = open === e.id
+              const sentence = describe(e.action)
               return (
                 <Fragment key={e.id}>
-                  <TableRow className="cursor-pointer" onClick={() => setOpen(isOpen ? null : e.id)} aria-expanded={isOpen}>
+                  <TableRow className={cn('cursor-pointer', isOpen && 'bg-muted/40')} onClick={() => setOpen(isOpen ? null : e.id)} aria-expanded={isOpen}>
                     <TableCell className="pl-4"><ChevronRight className={cn('size-4 text-muted-foreground transition-transform', isOpen && 'rotate-90')} /></TableCell>
-                    <TableCell className="whitespace-nowrap text-muted-foreground">{when(e.time)}</TableCell>
-                    <TableCell className="font-medium">{e.user}</TableCell>
-                    <TableCell className="font-mono text-xs">{e.action}</TableCell>
-                    <TableCell>{e.app || <span className="text-muted-foreground">—</span>}</TableCell>
-                    <TableCell><Badge variant={variant}>{label}</Badge></TableCell>
-                    <TableCell className="pr-6 font-mono text-xs text-muted-foreground">{e.ip || '—'}</TableCell>
+                    <TableCell>
+                      <span className="flex items-center gap-2">
+                        <span className="flex size-7 shrink-0 items-center justify-center rounded-full bg-accent text-xs font-semibold text-accent-foreground uppercase">{String(e.user || '?').slice(0, 1)}</span>
+                        <span className="font-medium">{e.user}</span>
+                      </span>
+                    </TableCell>
+                    <TableCell className="max-w-[22rem]">
+                      <div className="truncate">{sentence || <span className="font-mono text-xs">{e.action}</span>}</div>
+                      {sentence && <div className="truncate font-mono text-[11px] text-muted-foreground">{e.action}</div>}
+                    </TableCell>
+                    <TableCell className="hidden md:table-cell">{e.app || <span className="text-muted-foreground">—</span>}</TableCell>
+                    <TableCell><Badge variant={variant} className="gap-1"><Icon className="size-3" /> {label}</Badge></TableCell>
+                    <TableCell className="hidden text-muted-foreground lg:table-cell">{ip(e.ip)}</TableCell>
+                    <TableCell className="pr-6 text-right whitespace-nowrap text-muted-foreground" title={when(e.time)}>{timeAgo(utc(e.time))}</TableCell>
                   </TableRow>
                   {isOpen && (
                     <TableRow className="bg-muted/40 hover:bg-muted/40">
-                      <TableCell colSpan={7} className="px-6 py-3 whitespace-normal">
-                        <div className="grid gap-1 text-xs">
-                          <div><span className="text-muted-foreground">Entry</span> #{e.id} · <span className="text-muted-foreground">UTC</span> {e.time}</div>
-                          {e.user_agent && <div><span className="text-muted-foreground">Client</span> <span className="font-mono">{e.user_agent}</span></div>}
-                          {e.details && <pre className="mt-1 font-mono whitespace-pre-wrap break-words">{JSON.stringify(e.details, null, 2)}</pre>}
-                        </div>
+                      <TableCell colSpan={7} className="px-6 pt-1 pb-4 whitespace-normal">
+                        <dl className="grid gap-x-8 gap-y-2 text-sm sm:grid-cols-2 lg:grid-cols-3">
+                          {[
+                            ['When', when(e.time)],
+                            ['Entry', `#${e.id}`],
+                            ['IP address', <span key="ip" className="font-mono text-xs">{e.ip || '—'}</span>],
+                            e.user_agent && ['Client', <span key="ua" title={e.user_agent}>{client(e.user_agent)}</span>],
+                            ...Object.entries(e.details || {}).filter(([k]) => k !== 'user_agent').map(([k, v]) => [
+                              k.replace(/_/g, ' '),
+                              <span key={k} className="font-mono text-xs break-words">{typeof v === 'object' ? JSON.stringify(v) : String(v)}</span>,
+                            ]),
+                          ].filter(Boolean).map(([k, v]) => (
+                            <div key={k} className="min-w-0">
+                              <dt className="text-xs text-muted-foreground capitalize">{k}</dt>
+                              <dd className="mt-0.5 min-w-0">{v}</dd>
+                            </div>
+                          ))}
+                        </dl>
                       </TableCell>
                     </TableRow>
                   )}
@@ -179,7 +217,7 @@ export default function AdminTrailPage() {
 
       {entries.length > 0 && (
         <div className="mt-4 flex items-center justify-between text-sm text-muted-foreground">
-          <span>{offset + 1}–{last} of {total}</span>
+          <span>Showing {offset + 1}–{last} of {total}</span>
           <div className="flex gap-2">
             <Button variant="outline" size="sm" disabled={offset === 0} onClick={() => setOffset(Math.max(offset - PAGE, 0))}>Newer</Button>
             <Button variant="outline" size="sm" disabled={last >= total} onClick={() => setOffset(offset + PAGE)}>Older</Button>

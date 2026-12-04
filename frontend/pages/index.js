@@ -4,7 +4,7 @@ import { useRouter } from 'next/router'
 import { useAuth } from '../lib/AuthContext'
 import { Nav, Hero, Ticker, Live } from '../components/landing/Top'
 import { FlightPath, Guard, Rollout, Recorder } from '../components/landing/Features'
-import { Compare, Checklist, FinalCTA, Footer } from '../components/landing/Bottom'
+import { Compare, FromTerminal, Checklist, FinalCTA, Footer } from '../components/landing/Bottom'
 import { CrashProvider } from '../components/landing/Chaos'
 import { Airspace } from '../components/landing/Airspace'
 import { ScrollProgress, CursorRadar, VelocityMarquee, ControlTower } from '../components/landing/Extras'
@@ -46,6 +46,7 @@ export default function LandingPage() {
           <Airspace />
           <VelocityMarquee />
           <ControlTower />
+          <FromTerminal />
           <Checklist />
           <Wordmark />
           <FinalCTA />
