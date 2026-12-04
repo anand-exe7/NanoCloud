@@ -26,6 +26,7 @@ const chaosRoutes = require('./routes/chaos');
 const flightRecorderRoutes = require('./routes/flightRecorder');
 const alertRoutes = require('./routes/alerts');
 const memberRoutes = require('./routes/members');
+const canaryRoutes = require('./routes/canary');
 const enforcePolicy = require('./middleware/enforcePolicy');
 
 const app = express();
@@ -63,6 +64,7 @@ app.use(enforcePolicy);
 app.use('/', healthRoutes);
 app.use('/', authRoutes);
 app.use('/', memberRoutes);
+app.use('/', canaryRoutes);
 app.use('/', githubRoutes);
 app.use('/', deploymentRoutes);
 app.use('/', appRoutes);

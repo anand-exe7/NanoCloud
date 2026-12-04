@@ -25,6 +25,7 @@ GitHub push (main)
 | **Flight Recorder** | On a crash: an autopsy with the reason, exit code, out-of-memory flag, last logs, CPU/memory before the crash, and what changed since the last good commit. |
 | **Failure Playbooks** | The autopsy turns into a "likely cause" and a fix button (port mismatch, missing variable, database unreachable, out of memory, …). |
 | **Alerts** | Slack and Discord messages for crashes, rollbacks, failed deploys and quarantines, with an autopsy link and a signed 24-hour one-click rollback link. |
+| **Canary deployment** | Per app, pick Standard or Canary. A canary starts the new version next to the running one, sends it 10% → 50% → 100% of the traffic through nginx, and aborts by itself (old version keeps serving) if the new version fails its health checks. Promotion replaces the running version with no downtime. |
 | **Versions** | A list of previous versions and a one-click rollback to any of them whose image still exists. |
 | **Roles, members and invites** | One organization with Owner, Developer and Viewer roles, invite links, per-app access, and one access table that every route must be listed in (unlisted routes are refused). Role changes and removals take effect at once. |
 | **Public status page** | Optional, off by default: whether the app is up and a short incident list. No logs, variables or commits are ever shown. |
@@ -48,6 +49,7 @@ A problem in a check never fails your deploy.
 
 - **One server only.** Rollback goes to retained images (the active and previous ones are always kept).
 - **Safe Rollout is verify-then-replace,** not a zero-downtime traffic switch: there is a short replace window.
+- **Canary needs nginx and a domain,** because it splits traffic with nginx weights. It judges the new version by **health probes** and whether it is still running, **not by real user requests** (nginx access logs are not analysed). Without nginx or a domain, deployments stay standard.
 - **Access is per person, with three roles.** Owner, Developer and Viewer; "Admin" is folded into Owner for now, and there are no team-based grants yet. Invites are links you copy yourself (no email). Containers still share one server, so run Sentinel for a team that trusts its members, not for strangers' code.
 - **The audit chain** cannot see deletion of the very newest rows unless you saved the latest hash elsewhere, and someone holding both the database and the key could rebuild it.
 - **The status page has no uptime percentage:** Sentinel does not keep health-check history, so it reports incidents instead.

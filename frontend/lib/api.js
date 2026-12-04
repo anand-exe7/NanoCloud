@@ -58,6 +58,12 @@ class ApiClient {
   register(username, email, password, invite) { return this.post('/auth/register', invite ? { username, email, password, invite } : { username, email, password }) }
   getSignupStatus() { return this.get('/auth/signup-status') }
 
+  // ---- Deploy strategy and canary rollouts ----
+  getCanary(name) { return this.get(`/apps/${encodeURIComponent(name)}/canary`) }
+  setStrategy(name, data) { return this.put(`/apps/${encodeURIComponent(name)}/strategy`, data) }
+  promoteCanary(name) { return this.post(`/apps/${encodeURIComponent(name)}/canary/promote`) }
+  abortCanary(name, reason) { return this.post(`/apps/${encodeURIComponent(name)}/canary/abort`, reason ? { reason } : {}) }
+
   // ---- Roles, organization, members, invites ----
   getOrg() { return this.get('/orgs/me') }
   renameOrg(name) { return this.patch('/orgs/me', { name }) }

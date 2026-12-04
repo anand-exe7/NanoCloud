@@ -27,6 +27,10 @@ run node test/unit/auditChain.test.js
 run node test/unit/crash_alert_e2e.test.js
 run node test/unit/rbac_policy.test.js
 run node test/unit/rbac_api.test.js
+run node test/unit/canary_traffic.test.js
+run node test/unit/canary_service.test.js
+run node test/unit/canary_api.test.js
+run bash test/unit/canary_scripts.test.sh
 run bash test/unit/run_opts.test.sh
 run bash test/unit/pipeline_flow.test.sh
 run bash test/unit/quarantine_guards.test.sh

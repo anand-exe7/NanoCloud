@@ -89,6 +89,8 @@ function cleanupStaleDeployments() {
 seedAdmin().then(() => {
   cleanupStaleDeployments();
   setInterval(cleanupStaleDeployments, 300000);
+  // Canary rollouts in progress (also after a restart): probe, widen, promote or abort.
+  require('./src/services/canaryService').startWatcher();
 
   server = app.listen(config.PORT, (err) => {
     if (err) {

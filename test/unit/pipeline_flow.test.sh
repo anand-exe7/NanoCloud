@@ -87,6 +87,14 @@ has rollback && { echo "FAIL I: rollback must not run when the live version was 
 has verify && { echo "FAIL I: verify must not run after rejection"; FAIL=1; } || echo "ok   I: verify skipped after rejection"
 has nginx-config && { echo "FAIL I: nginx must not be touched after rejection"; FAIL=1; } || echo "ok   I: nginx untouched after rejection"
 
+# J. Canary started (deploy exit 21): the new version runs NEXT TO the stable one. The pipeline ends successfully and must
+#    not verify, roll back, or touch nginx/SSL (that would reset the traffic split and the stable version's domain).
+run_pipeline STUB_RC_deploy=21
+check "J: canary start exits 0 (the deployment is in progress, not failed)" "$RC" "0"
+has rollback && { echo "FAIL J: rollback must not run when a canary started"; FAIL=1; } || echo "ok   J: no rollback when a canary started"
+has verify && { echo "FAIL J: verify of the stable port must not run"; FAIL=1; } || echo "ok   J: verify skipped when a canary started"
+has nginx-config && { echo "FAIL J: nginx must not be regenerated while a canary is running"; FAIL=1; } || echo "ok   J: nginx untouched when a canary started"
+
 # H. Guard runs after clone and before build
 run_pipeline X=1
 check "H: stage order" "$CALLS" "clone_pull preflight build deploy verify nginx-config "

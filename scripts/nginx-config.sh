@@ -36,9 +36,20 @@ if [ -n "${CUSTOM_DOMAINS:-}" ]; then
     done
 fi
 
+# The app sits behind an upstream so Canary can split its traffic by changing weights. The block between the
+# two marker comments is the ONLY part Sentinel ever rewrites later (see src/services/trafficService.js).
+# With no canary it is a single server on HOST_PORT, so behaviour is the same as proxying to the port directly.
+UPSTREAM_NAME="sentinel_$(echo "$DOMAIN" | sed 's/[^a-zA-Z0-9]/_/g')"
+
 cat > "$CONFIG_PATH" <<CFGEOF
 # Sentinel - $REPO_NAME
 # Generated on $(date)
+# sentinel-upstream-begin
+upstream $UPSTREAM_NAME {
+    server 127.0.0.1:$HOST_PORT;
+}
+# sentinel-upstream-end
+
 server {
     listen 80;
     server_name $SERVER_NAME;
@@ -46,7 +57,7 @@ server {
     client_max_body_size 50M;
 
     location / {
-        proxy_pass http://localhost:$HOST_PORT;
+        proxy_pass http://$UPSTREAM_NAME;
         proxy_set_header Host \$host;
         proxy_set_header X-Real-IP \$remote_addr;
         proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
@@ -59,6 +70,11 @@ server {
 CFGEOF
 
 ln -sf "$CONFIG_PATH" "$NGINX_ENABLED/$CONFIG_FILE"
+
+# Remember where the app's main config lives, so Canary can find it. (Previews pass an explicit domain: skipped.)
+if [ -z "${3:-}" ] && [ -d "$REPOS_DIR/$REPO_NAME" ]; then
+    echo "$CONFIG_PATH" > "$REPOS_DIR/$REPO_NAME/nginx_conf.txt" 2>/dev/null || log_warn "Could not record the nginx config path (Canary will not be available)"
+fi
 
 nginx -t > /dev/null 2>&1 || {
     log_error "Nginx config test failed for $DOMAIN"
