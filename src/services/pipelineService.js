@@ -109,7 +109,7 @@ function trigger(repoName, deploymentId, repoUrl, commitHash, hostPort, containe
 }
 
 // targetDeploymentId (optional): roll back to that deployment's image instead of the previous one.
-function triggerRollback(repoName, deploymentId, hostPort, containerPort, healthPath, targetDeploymentId) {
+function triggerRollback(repoName, deploymentId, hostPort, containerPort, healthPath, targetDeploymentId, onExit) {
   const healthUrl = `http://localhost:${hostPort}${healthPath || '/health'}`;
   const scriptPath = path.join(config.SCRIPTS_PATH, 'rollback.sh');
   const logDir = path.join(config.REPOS_BASE_PATH, repoName, 'logs');
@@ -139,6 +139,7 @@ function triggerRollback(repoName, deploymentId, hostPort, containerPort, health
   } catch (err) {
     logger.log(repoName, 'ERROR', deploymentId, `Failed to spawn rollback: ${err.message}`);
     deploymentService.updateState(deploymentId, 'FAILED');
+    if (onExit) try { onExit(false); } catch {}
     return;
   }
 
@@ -151,7 +152,10 @@ function triggerRollback(repoName, deploymentId, hostPort, containerPort, health
 
   child.on('error', (err) => {
     logger.log(repoName, 'ERROR', deploymentId, `Rollback process error: ${err.message}`);
-    if (!exited) deploymentService.updateState(deploymentId, 'FAILED');
+    if (!exited) {
+      deploymentService.updateState(deploymentId, 'FAILED');
+      if (onExit) try { onExit(false); } catch {}
+    }
   });
 
   child.on('exit', (code, signal) => {
@@ -165,6 +169,7 @@ function triggerRollback(repoName, deploymentId, hostPort, containerPort, health
       }
     }
     stream.end();
+    if (onExit) try { onExit(code === 0); } catch {}
   });
 
   child.unref();
