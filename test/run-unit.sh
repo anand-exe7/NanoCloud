@@ -14,6 +14,8 @@ run node test/unit/env_drift_stage.test.js
 run node test/unit/safeRollout.test.js
 run node test/unit/quarantine_service.test.js
 run node test/unit/quarantine_api.test.js
+run node test/unit/chaos_service.test.js
+run node test/unit/chaos_api.test.js
 run node test/unit/versions_api.test.js
 run bash test/unit/run_opts.test.sh
 run bash test/unit/pipeline_flow.test.sh
@@ -22,6 +24,7 @@ run bash test/unit/preflight_stage.test.sh
 run bash test/unit/build.test.sh
 run bash test/unit/deploy_e2e.test.sh
 run node test/unit/quarantine_e2e.test.js
+run node test/unit/chaos_e2e.test.js
 
 echo
 if [ "${#FAILED[@]}" -eq 0 ]; then echo "ALL SUITES PASSED"; exit 0; fi

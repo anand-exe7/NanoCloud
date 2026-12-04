@@ -19,7 +19,7 @@ These are the extra features on top of the core platform. The core plan, per-per
 | 3 | Tamper-evident audit log | cyber | Anand | ~2 h | `AUDIT_CHAIN=1` | skeleton only |
 | 4 | Failure Playbooks | explain | Mirudull | ~3 h | on with the autopsy | skeleton only |
 | 5 | Env Drift Check | prevent | Vinoth | ~2 h | `GUARD_ENV_DRIFT=1` | built and tested; off by default |
-| 6 | Chaos Drill | prove | Vinoth (endpoint), Anand (button), uses Mirudull's autopsy | ~2 h | `CHAOS_DRILL=1` | skeleton only |
+| 6 | Chaos Drill | prove | Vinoth (endpoint), Anand (button), uses Mirudull's autopsy | ~2 h | `CHAOS_DRILL=1` | backend built and tested; off by default |
 | 7 | AI Review | prevent | Vinoth (~4 h), Anand (~1 h card) | ~5 h | `AI_REVIEW=1` + `ANTHROPIC_API_KEY` | skeleton only |
 
 Cut order if time runs short: **3, then 2, then 7, then 1.** Keep 4, 5 and 6, which carry the demo. Total is about 19 person-hours on top of the core.
@@ -169,9 +169,19 @@ Cut order if time runs short: **3, then 2, then 7, then 1.** Keep 4, 5 and 6, wh
 
 **Limits:** the app is genuinely down for the recovery time, so the dialog must say so. It depends on Mirudull's detection being built first.
 
-**Files**
-- New skeletons: `src/services/chaosService.js`, `src/routes/chaos.js`, `frontend/components/chaos/ChaosDrillButton.js`.
-- Existing files to edit later: `src/services/flightRecorder.js` (honour the `drill` flag), `src/services/alertService.js` (label drill alerts), `src/app.js` (mount the route).
+**Notes from the build**
+- **Docker does not restart a container that was killed with `docker kill`** (checked on this Docker: it stays `exited` even with `--restart unless-stopped`). So recovery cannot come from Docker. Today it comes from `monitor.sh` (a rollback after 5 failed checks, about 2.5 minutes) and, later, Mirudull's crash handler.
+- The drill therefore **measures** the platform: `killed` -> `down` (first failed health check) -> `recovered` (health is back). If nothing recovers the app within `CHAOS_RECOVERY_TIMEOUT_SECONDS` (default 240), the drill **starts the container itself** so it never leaves the app dead, and reports `not_recovered` with `restored_by_sentinel: true`. That outcome is itself the useful finding: "your app does not recover on its own".
+- The record says whether the app came back on the **same image or after a rollback** (`image_before`, `image_after`, `rolled_back`). A recovery by `monitor.sh` reverts to the previous version, so the UI dialog must say so.
+- `detection_seconds` is when the drill first saw the app down. The platform's own detection time will come from the autopsy (`autopsy_id` is reserved for the Flight Recorder to fill in).
+- Safety: the server-wide switch `CHAOS_DRILL=1`; owner or admin only; the API requires `{ "confirm": true }`; refused when the app is quarantined, a deploy or rollback is in progress (stale ones are ignored), another drill is running (409) or the cooldown has not passed (429, `CHAOS_COOLDOWN_SECONDS`, default 600).
+- API: `POST /apps/:repo/chaos` (202, returns `poll` URL), `GET /apps/:repo/chaos/:drillId` (poll it). Statuses: `killed`, `down`, `recovered`, `not_recovered`, `abandoned`. Records live in `repos/<app>/chaos/<drillId>.json`.
+- Hook for Mirudull: `chaosService.activeDrill(repoName)` returns the drill in progress (or null); the Flight Recorder can call it to mark its autopsy `drill: true`.
+
+**Files (done)**
+- `src/services/chaosService.js`, `src/routes/chaos.js` (mounted in `src/app.js`), `.env.example`.
+- Tests: `chaos_service.test.js` (fake docker, scripted platform), `chaos_api.test.js`, `chaos_e2e.test.js` (real container: kill, platform restart, and the safety-net restore).
+- Still for Anand: `frontend/components/chaos/ChaosDrillButton.js`, and labelling drill alerts "DRILL" in `alertService`. Still for Mirudull: honour `activeDrill()` in `flightRecorder.js`.
 
 ---
 

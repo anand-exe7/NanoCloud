@@ -22,6 +22,7 @@ const userRoutes = require('./routes/users');
 const apiDocsRoutes = require('./routes/apiDocs');
 const versionRoutes = require('./routes/versions');
 const quarantineRoutes = require('./routes/quarantine');
+const chaosRoutes = require('./routes/chaos');
 
 const app = express();
 app.set('trust proxy', 1);
@@ -47,6 +48,7 @@ app.use('/', deploymentRoutes);
 app.use('/', appRoutes);
 app.use('/', versionRoutes);
 app.use('/', quarantineRoutes);
+app.use('/', chaosRoutes);
 app.use('/', projectRoutes);
 app.use('/', envRoutes);
 app.use('/', streamRoutes);
