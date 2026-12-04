@@ -3,7 +3,7 @@
 //   commit: { bad, good, changed_files[], diff_stat }, rolled_back_to, rollback_status, alert_sent,
 //   suggestions[], ai_root_cause }
 import { useState } from 'react'
-import { Card, Badge } from '../ui'
+import { Card, Badge, MetricsGrid, Terminal } from '../ui'
 import FixSuggestions from './FixSuggestions'
 import api from '../../lib/api'
 import { formatDate } from '../../lib/utils'
@@ -53,39 +53,56 @@ export default function AutopsyTimeline({ autopsy, onChange }) {
   }
 
   return (
-    <>
-      <Card title={`${autopsy.repo_name} — crash autopsy`} actions={autopsy.drill ? <Badge variant="info">DRILL</Badge> : null}>
+    <div style={{ display: 'grid', gap: 'var(--space-3)' }}>
+      <MetricsGrid metrics={[
+        { label: 'Cause', value: <Badge variant="danger">{REASON[autopsy.reason] || autopsy.reason}</Badge> },
+        { label: 'Exit Code', value: autopsy.exit_code != null ? `${autopsy.exit_code}${autopsy.oom_killed ? ' (OOM)' : ''}` : (autopsy.oom_killed ? 'OOM' : '-') },
+        { label: 'CPU / Memory', value: `${Math.round(metrics.cpu_percent || 0)}% / ${Math.round(metrics.mem_percent || 0)}%` },
+        { label: 'Recovery', value: <Badge variant={rb.variant}>{autopsy.rollback_status}</Badge> },
+      ]} />
+
+      <Card title={`${autopsy.repo_name} — incident timeline`} actions={
+        <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+          <code className="text-xs text-muted">{autopsy.id}</code>
+          {autopsy.drill && <Badge variant="info">DRILL</Badge>}
+        </div>
+      }>
         <div className="timeline">
           <Step title={REASON[autopsy.reason] || 'Crash detected'} badge={<Badge variant="danger">Crash</Badge>}>
             <div className="text-xs text-muted">
               {autopsy.detected_at ? formatDate(autopsy.detected_at) : ''}
+              {autopsy.deployment_id ? ` · deployment ${autopsy.deployment_id}` : ''}
               {autopsy.exit_code != null ? ` · exit code ${autopsy.exit_code}` : ''}
-              {autopsy.oom_killed ? ' · killed for using too much memory' : ''}
+              {autopsy.oom_killed ? ' · OOM killed (exceeded 512 MB limit)' : ''}
             </div>
-            {(metrics.cpu_percent != null || metrics.mem_percent != null) && (
-              <div className="text-sm">Just before the crash: CPU {Math.round(metrics.cpu_percent || 0)}%, memory {Math.round(metrics.mem_percent || 0)}% of its limit.</div>
-            )}
           </Step>
 
           <Step title="What changed" badge={<Badge variant="info">Code</Badge>}>
             {commit.bad ? (
-              <>
+              <div style={{ display: 'grid', gap: 6 }}>
                 <div className="text-sm">
-                  <span className="text-mono">{String(commit.good || 'previous').slice(0, 7)}</span> → <span className="text-mono">{String(commit.bad).slice(0, 7)}</span>
+                  <code className="text-mono">{String(commit.good || 'previous').slice(0, 7)}</code> → <code className="text-mono">{String(commit.bad).slice(0, 7)}</code>
                   {files.length ? ` · ${files.length} file(s) changed` : ''}
                 </div>
-                {files.slice(0, 12).map(f => <div key={f} className="text-mono text-xs text-muted">{f}</div>)}
-                {files.length > 12 && <div className="text-xs text-muted">and {files.length - 12} more</div>}
-              </>
-            ) : <div className="text-sm text-muted">No commit information was recorded.</div>}
+                {files.length > 0 && (
+                  <div>
+                    {files.slice(0, 12).map(f => <div key={f} className="text-mono text-xs text-muted">{f}</div>)}
+                    {files.length > 12 && <div className="text-xs text-muted">and {files.length - 12} more</div>}
+                  </div>
+                )}
+                {commit.diff_stat && (
+                  <pre className="text-mono text-xs" style={{ margin: 0, padding: 10, borderRadius: 8, background: 'var(--bg-subtle, rgba(255,255,255,0.03))', border: '1px solid var(--border)', overflow: 'auto' }}>{commit.diff_stat}</pre>
+                )}
+              </div>
+            ) : <div className="text-sm text-muted">No git commit diff available for this deployment.</div>}
           </Step>
 
           <Step title="Recovery" badge={<Badge variant={rb.variant}>Rollback</Badge>}>
-            <div className="text-sm">{rb.text}{autopsy.rolled_back_to ? ` to ${autopsy.rolled_back_to}` : ''}.</div>
+            <div className="text-sm">{rb.text}{autopsy.rolled_back_to ? <> to <code className="text-mono">{autopsy.rolled_back_to}</code></> : ''}.</div>
           </Step>
 
           <Step title="Alert" badge={<Badge variant={autopsy.alert_sent ? 'success' : 'default'}>Alert</Badge>} last>
-            <div className="text-sm">{autopsy.alert_sent ? 'Your team was alerted.' : 'No alert was sent (no channel configured, or sending failed).'}</div>
+            <div className="text-sm">{autopsy.alert_sent ? 'Your team was alerted with a link to this autopsy and a 24h rollback link.' : 'No alert was sent (configure Slack or Discord in the Alerts tab to receive crash notifications).'}</div>
           </Step>
         </div>
       </Card>
@@ -99,15 +116,17 @@ export default function AutopsyTimeline({ autopsy, onChange }) {
             <p className="text-xs text-muted">AI-generated: please verify.</p>
           </>
         ) : (
-          <p className="text-muted text-sm">{explainError || 'Optional. Needs AI_ROOT_CAUSE and an Anthropic key on the server; crash data leaves your server when used.'}</p>
+          <p className="text-muted text-sm" style={{ margin: 0 }}>{explainError || 'Optional. Set AI_ROOT_CAUSE=1 and ANTHROPIC_API_KEY on the server to generate a plain-English root-cause summary.'}</p>
         )}
       </Card>
 
-      <Card title={`Last ${logs.length} log lines`}>
+      <Card title={`Captured logs (${logs.length} redacted lines before crash)`}>
         {logs.length === 0 ? <p className="text-muted">No logs were captured.</p> : (
-          <pre className="text-mono text-xs" style={{ maxHeight: 320, overflow: 'auto', whiteSpace: 'pre-wrap', margin: 0 }}>{logs.join('\n')}</pre>
+          <div style={{ maxHeight: 360, overflow: 'auto' }}>
+            <Terminal lines={logs} id={`autopsy-${autopsy.id}`} />
+          </div>
         )}
       </Card>
-    </>
+    </div>
   )
 }
