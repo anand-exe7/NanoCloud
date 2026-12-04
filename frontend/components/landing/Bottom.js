@@ -70,7 +70,7 @@ export function Checklist() {
       <div className="max-w-[1320px] mx-auto px-5 md:px-8 grid lg:grid-cols-[0.9fr_1.1fr] gap-16 items-start">
         <div className="lg:sticky lg:top-28">
           <SectionHead
-            code="§ 06"
+            code="§ 07"
             label="Pre-flight checklist"
             title={<>Four boxes to tick. Then you&apos;re cleared.</>}
             kicker="That's everything your app needs to fly on Sentinel. No config files, no YAML, no buildpacks to learn."
