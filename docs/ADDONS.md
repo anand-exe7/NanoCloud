@@ -1,0 +1,198 @@
+# Sentinel — The Seven Add-on Features
+
+These are the extra features on top of the core platform. The core plan, per-person plans and status are in [`PLAN.md`](PLAN.md); the project snapshot is in [`PROJECT_UPDATE.md`](PROJECT_UPDATE.md).
+
+**The story they tell:** Sentinel checks before deploy (CVE Gate, Env Drift, AI Review), proves recovery (Chaos Drill), and explains and contains what still goes wrong (Failure Playbooks, Quarantine, tamper-evident audit log).
+
+## Rules for every add-on
+- Behind an environment switch that defaults to today's behaviour (off).
+- Fails open: a problem in the add-on never fails a deploy.
+- Has a test before it is merged.
+- Built on its own branch `feat/addon-<name>`, cut from `feat/sentinel-addons`.
+
+## Overview (in the agreed build order)
+
+| # | Add-on | Type | Owner | Effort | Switch | Status |
+|---|---|---|---|---|---|---|
+| 1 | Dependency CVE Gate | cyber | Vinoth | ~3 h | `GUARD_CVE=1` | scanner and tests written on `feat/addon-cve-gate` (WIP); wiring pending |
+| 2 | Quarantine / incident mode | cyber | Vinoth (backend), Anand (button) | ~2 h | always available, owner/admin only | skeleton only |
+| 3 | Tamper-evident audit log | cyber | Anand | ~2 h | `AUDIT_CHAIN=1` | skeleton only |
+| 4 | Failure Playbooks | explain | Mirudull | ~3 h | on with the autopsy | skeleton only |
+| 5 | Env Drift Check | prevent | Vinoth | ~2 h | `GUARD_ENV_DRIFT=1` | skeleton only |
+| 6 | Chaos Drill | prove | Vinoth (endpoint), Anand (button), uses Mirudull's autopsy | ~2 h | `CHAOS_DRILL=1` | skeleton only |
+| 7 | AI Review | prevent | Vinoth (~4 h), Anand (~1 h card) | ~5 h | `AI_REVIEW=1` + `ANTHROPIC_API_KEY` | skeleton only |
+
+Cut order if time runs short: **3, then 2, then 7, then 1.** Keep 4, 5 and 6, which carry the demo. Total is about 19 person-hours on top of the core.
+
+---
+
+## 1. Dependency CVE Gate (cyber, Vinoth, ~3 h)
+
+**Problem:** A typical app pulls in hundreds of packages. Some versions have known security holes, and nobody checks.
+
+**How it works**
+1. The Pre-flight Guard reads `package-lock.json` (or pinned `requirements.txt`) and lists every `package@version`.
+2. It sends the list in one batch to the public OSV vulnerability database (osv.dev).
+3. For each hit it records the advisory ID, severity, and the fixed version.
+4. Critical and high severity are reported as blocking findings. Medium and low are warnings.
+5. In `block` mode a critical finding stops the deploy (`FAILED_AT_PREFLIGHT`). In `warn` mode it only logs.
+
+**What users see:** a finding in the Guard report such as "`lodash@4.17.15`: GHSA-xxxx (high), fixed in 4.17.21".
+
+**In the code:** a scanner module with the same report, the same `GUARD_MODE` switch and the same fail-open behaviour.
+
+**Limits:** it only catches known vulnerabilities, not brand-new malicious packages. It needs outbound internet and sends only package names and versions. If OSV is unreachable it skips with a warning and never fails the deploy. Unpinned dependencies can't be checked exactly.
+
+**Notes from the first build:** the OSV batch call returns only advisory IDs, so severity and fixed version need one extra lookup per advisory. A critical or high finding in a dev-only dependency is downgraded to a warning, so dev tooling never blocks a deploy.
+
+**Files**
+- Written (on `feat/addon-cve-gate`): `src/services/dependencyScanner.js`, `test/unit/dependencyScanner.test.js`.
+- Still to edit: `scripts/preflight-cli.js` (call the scanner when `GUARD_CVE=1`), `src/routes/versions.js` (dry-run route), `.env.example`, `test/run-unit.sh`, `frontend/components/preflight/PreflightReport.js` (show advisories).
+
+---
+
+## 2. Quarantine / incident mode (cyber, Vinoth backend, Anand button, ~2 h)
+
+**Problem:** An app has been compromised (a crypto-miner, a backdoor). Deleting it destroys the evidence. Leaving it running lets the attacker keep going.
+
+**How it works**, when the owner presses "Quarantine":
+1. **Save evidence first:** `docker logs`, `docker diff` (files changed since the image was built), `docker top` (running processes), `docker inspect` and a stats snapshot, written to `repos/<app>/quarantine/<timestamp>/`.
+2. **Contain:** disconnect the container from its network and `docker pause` it, so nothing goes in or out and memory is preserved.
+3. **Stop automation fighting you:** turn off its restart policy, and mark the app so `monitor.sh` skips it (otherwise the monitor would "recover" the attacker's app).
+4. Record an audit-log entry and send an alert.
+5. "Release" undoes it, or you delete the app after reviewing the evidence.
+
+**What users see:** a red "Quarantined" banner, a downloadable evidence bundle, and a Release button.
+
+**Limits:** it is not full forensics (no memory dump). The monitor change touches `monitor.sh`, which Mirudull also edits, so agree on it first.
+
+**Files**
+- New skeletons: `src/services/quarantineService.js`, `src/routes/quarantine.js`, `frontend/components/security/QuarantineButton.js`.
+- Existing files to edit later: `scripts/monitor.sh` and `scripts/start-monitors.sh` (skip quarantined apps), `src/app.js` (mount the route), `src/services/auditLogService.js` (audit entry), `src/services/alertService.js` (alert).
+
+---
+
+## 3. Tamper-evident audit log (cyber, Anand, ~2 h)
+
+**Problem:** After an incident, an attacker or insider can edit or delete audit rows to cover their tracks.
+
+**How it works**
+1. Each audit entry stores a hash: `HMAC(secret, previous_hash + this entry's contents)`. Entries form a chain.
+2. A "Verify integrity" button re-computes the chain from the first entry and reports the first entry that doesn't match, for example "entry #123 was altered".
+3. Existing rows get chained at migration time. Anything before that can't be proven.
+
+**What users see:** on the admin audit page, a green "Log intact" or a red "Tampered at entry #123".
+
+**Limits:** use a server-side secret key for the HMAC, so someone with only database access can't rebuild the chain. Someone with both the database and the key still could, so for stronger proof admins should copy the latest hash somewhere external. Say this honestly in the pitch.
+
+**Files**
+- New skeletons: `src/services/auditChain.js`, `frontend/components/security/AuditIntegrity.js`.
+- Existing files to edit later: `src/services/auditLogService.js` (store the hash on insert), `src/db.js` (migration for the hash columns), `src/routes/auditLog.js` (verify endpoint), `frontend/pages/admin/audit.js` (show the result).
+
+---
+
+## 4. Failure Playbooks (Mirudull, ~3 h)
+
+**Problem:** After a crash, users get raw logs and have to guess the fix.
+
+**How it works:** a function `diagnose(autopsy)` matches the crash facts and log tail against a list of rules and returns the likely cause, the fix, and an action button. Example rules:
+
+| Signal | Diagnosis | Fix action |
+|---|---|---|
+| Exit code 137 or OOM flag | Out of memory (limit is 512 MB) | Show peak memory, suggest a higher limit |
+| `EADDRINUSE`, or the log says "listening on 8080" while Sentinel expects 3000 | Port mismatch | "Set container port to 8080" button |
+| `ECONNREFUSED …:5432` / `3306` / `6379` | Database unreachable or not configured | Link to the env page |
+| `process.env.X is undefined`, `KeyError: 'X'` | Missing env var `X` | Opens env page with `X` pre-filled |
+| `Cannot find module` | Missing dependency or wrong build | Check the build and lockfile |
+| `EACCES`, permission denied | App runs as uid 1000 and cannot write there | Use `/tmp` or fix permissions |
+
+**What users see:** on the autopsy page, "Likely cause: port mismatch. Your app listens on 8080 but Sentinel expects 3000. [Fix port]".
+
+**Limits:** these are heuristics, so label them "likely". Test each rule against real log samples.
+
+**Files**
+- New skeletons: `src/services/failurePlaybooks.js`, `frontend/components/autopsy/FixSuggestions.js`.
+- Existing files to edit later: `src/services/flightRecorder.js` (call `diagnose` when saving an autopsy), `frontend/components/autopsy/AutopsyTimeline.js` (render the suggestions).
+
+---
+
+## 5. Env Drift Check (Vinoth, ~2 h)
+
+**Problem:** The most common first-deploy failure: it works on your laptop because `.env` is there, and crashes on the server because the variable was never set.
+
+**How it works**
+1. The Guard scans the source for environment reads: `process.env.X`, `process.env["X"]`, `const { A, B } = process.env` (JS), `os.environ`, `os.getenv` (Python), `os.Getenv` (Go).
+2. It separates required variables (read with no default) from optional ones (`|| "default"`, `??`, `.get(x, default)`).
+3. It compares the names against the variables set for the app. Names only; the values are never read. Well-known ones (`NODE_ENV`, `PORT`, `PATH`) are ignored.
+4. Required but missing variables become warnings.
+
+**What users see:** "`DATABASE_URL` is read at `src/db.js:3` but not set. [Add variable]".
+
+**Limits:** dynamic reads like `process.env[name]` can't be resolved, and frameworks that inject variables can cause false alarms. It is advisory only.
+
+**Files**
+- New skeleton: `src/services/envDriftScanner.js`.
+- Existing files to edit later: `scripts/preflight-cli.js` (call it when `GUARD_ENV_DRIFT=1`, pass the variable names from `repos/<app>/.env.deployment`), `.env.example`, `frontend/components/preflight/PreflightReport.js`.
+
+---
+
+## 6. Chaos Drill (Vinoth endpoint, Anand button, Mirudull's autopsy, ~2 h)
+
+**Problem:** Users have to trust that recovery works. Nobody tests it until the real crash.
+
+**How it works**
+1. A "Test my recovery" button calls `POST /apps/:repo/chaos`, which kills the app container (`docker kill`).
+2. Mirudull's crash detection notices and builds an autopsy, marked `drill: true`.
+3. The app recovers by auto-rollback or restart.
+4. The UI shows a live timeline: killed → detected after N s → recovered after M s, with the measured recovery time.
+
+**Safety rules:** owner or admin only, a confirm dialog, a rate limit (for example once per 10 minutes), never during a deploy, and drill alerts are labelled "DRILL" so they don't page anyone.
+
+**Limits:** the app is genuinely down for the recovery time, so the dialog must say so. It depends on Mirudull's detection being built first.
+
+**Files**
+- New skeletons: `src/services/chaosService.js`, `src/routes/chaos.js`, `frontend/components/chaos/ChaosDrillButton.js`.
+- Existing files to edit later: `src/services/flightRecorder.js` (honour the `drill` flag), `src/services/alertService.js` (label drill alerts), `src/app.js` (mount the route).
+
+---
+
+## 7. AI Review (Vinoth ~4 h; Anand ~1 h for the card)
+
+**Problem:** Deterministic rules can't judge code. They won't notice an SQL query built from user input or a missing auth check.
+
+**How it works**
+1. After the Guard passes (no secrets found), Sentinel takes the changed files since the last deployed commit (a size-capped diff, for example 30 KB).
+2. It masks any secret-looking text and skips files like `.env`.
+3. It sends them to Claude with a fixed prompt and asks for strict JSON: `{ severity, file, line, issue, fix }`.
+4. The result goes into the report as `ai_review`, shown as a card with an "AI-generated, please verify" note.
+5. Results are cached per commit hash, so retries don't cost twice.
+
+**Switches:** `AI_REVIEW=1`, an `ANTHROPIC_API_KEY` on the server, and a model setting (a smaller model for cost, a larger one for quality). Off by default.
+
+**Safety rules**
+- Advisory only: it never blocks a deploy.
+- Fail open: an API error or timeout only shows "AI review unavailable".
+- Prompt injection: repo contents are untrusted and might contain text aimed at the model. So the AI has no tools, the output is shown as plain text (never HTML), and nothing acts on it automatically.
+- Privacy: code leaves your server, so it is opt-in and the pitch should say so.
+
+**Bonus:** the same call can explain crashes on the autopsy ("crashed because `DATABASE_URL` was missing after commit `abc123`").
+
+**Files**
+- New skeletons: `src/services/aiReview.js`, `frontend/components/preflight/AiReviewCard.js`.
+- Existing files to edit later: `scripts/preflight-cli.js` (call it when `AI_REVIEW=1`), `.env.example`, `frontend/components/preflight/PreflightReport.js`.
+
+---
+
+## Environment switches (all off by default)
+
+| Variable | Add-on | Purpose |
+|---|---|---|
+| `GUARD_CVE=1` | 1 | Check dependencies against OSV |
+| `OSV_API_URL` | 1 | Override the OSV endpoint (mirror or test server) |
+| `AUDIT_CHAIN=1` | 3 | Hash-chain new audit entries |
+| `AUDIT_CHAIN_KEY` | 3 | Server-side HMAC key for the chain |
+| `GUARD_ENV_DRIFT=1` | 5 | Warn about environment variables the code needs but the app lacks |
+| `CHAOS_DRILL=1` | 6 | Enable the chaos drill endpoint |
+| `AI_REVIEW=1` | 7 | Enable AI review |
+| `ANTHROPIC_API_KEY` | 7 | Server-side key for the Claude API |
+| `AI_REVIEW_MODEL` | 7 | Model used for the review |
