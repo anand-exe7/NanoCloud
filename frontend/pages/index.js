@@ -6,6 +6,7 @@ import { Nav, Hero, Ticker, Live } from '../components/landing/Top'
 import { FlightPath, Guard, Rollout, Recorder } from '../components/landing/Features'
 import { Compare, Checklist, FinalCTA, Footer } from '../components/landing/Bottom'
 import { CrashProvider } from '../components/landing/Chaos'
+import { Airspace } from '../components/landing/Airspace'
 
 export default function LandingPage() {
   const { user, loading } = useAuth()
@@ -36,6 +37,7 @@ export default function LandingPage() {
           <Rollout />
           <Recorder />
           <Compare />
+          <Airspace />
           <Checklist />
           <FinalCTA />
         </main>

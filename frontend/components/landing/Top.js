@@ -12,6 +12,7 @@ const NAV = [
   { href: '#guard', label: 'Guard' },
   { href: '#rollout', label: 'Rollout' },
   { href: '#recorder', label: 'Recorder' },
+  { href: '#airspace', label: 'Airspace' },
   { href: '#checklist', label: 'Requirements' },
 ]
 
