@@ -1,262 +1,171 @@
+// Import a GitHub repository: pick a repo, set build settings in a dialog, then follow the first deployment.
+// Data: GET /github/repos, POST /github/import, GET /deployments/:id (polled).
 import { useState, useEffect } from 'react'
 import { useRouter } from 'next/router'
 import Link from 'next/link'
-import Layout from '../../components/Layout'
-import { Card, PageHeader, LoadingState, Terminal } from '../../components/ui'
-import api from '../../lib/api'
-import { useGuard } from '../../lib/AuthContext'
+import { Lock, Search, SquarePen, Rocket, ArrowRight } from 'lucide-react'
+import AppShell from '@/components/shell/AppShell'
+import { PageHeader, PageLoading, ErrorAlert, StatusBadge, Empty, LogBox, Github } from '@/components/shell/parts'
+import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
+import { Button } from '@/components/ui/button'
+import { Badge } from '@/components/ui/badge'
+import { Input } from '@/components/ui/input'
+import { Label } from '@/components/ui/label'
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import api from '@/lib/api'
+import { useGuard } from '@/lib/AuthContext'
 
-const CONFIG_STEPS = [
-  { id: 'branch', label: 'Branch', default: 'main' },
-  { id: 'build_cmd', label: 'Build Command', default: '', placeholder: 'e.g. npm install && npm run build' },
-  { id: 'start_cmd', label: 'Start Command', default: '', placeholder: 'e.g. npm start' },
-  { id: 'port', label: 'Container Port', default: '3000' },
-  { id: 'health_path', label: 'Health Check Path', default: '/health' },
+const crumbs = [{ label: 'Apps', href: '/dashboard/apps' }]
+const FIELDS = [
+  { id: 'branch', label: 'Branch', placeholder: 'main' },
+  { id: 'build_cmd', label: 'Build command', placeholder: 'npm install && npm run build', mono: true },
+  { id: 'start_cmd', label: 'Start command', placeholder: 'npm start', mono: true },
+  { id: 'port', label: 'Container port', placeholder: '3000' },
+  { id: 'health_path', label: 'Health check path', placeholder: '/health' },
 ]
+const DEFAULTS = { branch: 'main', build_cmd: '', start_cmd: '', port: '3000', health_path: '/health' }
+const FINAL = ['SUCCESS', 'FAILED', 'CANCELLED']
 
 export default function ImportPage() {
   useGuard()
   const router = useRouter()
-  const [repos, setRepos] = useState([])
-  const [loading, setLoading] = useState(true)
-  const [configRepo, setConfigRepo] = useState(null)
-  const [importing, setImporting] = useState(null)
-  const [error, setError] = useState('')
+  const [repos, setRepos] = useState(null)
   const [notConnected, setNotConnected] = useState(false)
+  const [error, setError] = useState('')
   const [search, setSearch] = useState('')
-  const [config, setConfig] = useState({})
-  const [deployId, setDeployId] = useState(null)
-  const [deployLogs, setDeployLogs] = useState([])
-  const [deployStatus, setDeployStatus] = useState('')
+  const [repo, setRepo] = useState(null) // repo being configured in the dialog
+  const [config, setConfig] = useState(DEFAULTS)
+  const [deploying, setDeploying] = useState(null) // { repo, id, status, log[] }
 
   useEffect(() => {
     api.getGithubRepos()
-      .then(data => {
-        if (Array.isArray(data)) setRepos(data)
-        setLoading(false)
-      })
-      .catch(err => {
-        if (err.status === 401) {
-          setNotConnected(true)
-        } else {
-          setError(err.message || 'Failed to list repos')
-        }
-        setLoading(false)
-      })
+      .then(d => setRepos(Array.isArray(d) ? d : []))
+      .catch(e => { if (e.status === 401) setNotConnected(true); else setError(e.message || 'Could not list repositories'); setRepos([]) })
   }, [])
 
-  const filtered = search
-    ? repos.filter(r => r.full_name.toLowerCase().includes(search.toLowerCase()) || (r.language || '').toLowerCase().includes(search.toLowerCase()))
-    : repos
-
-  const openConfig = (repo) => {
-    setConfigRepo(repo)
-    setConfig({
-      branch: 'main',
-      build_cmd: '',
-      start_cmd: '',
-      port: '3000',
-      health_path: '/health',
-    })
-    setError('')
-  }
-
-  const handleDeploy = async () => {
-    if (!configRepo) return
-    setError('')
-    setImporting(configRepo.name)
-    setDeployLogs([])
-    setDeployStatus('importing')
-    setDeployId(null)
-    try {
-      setDeployLogs(prev => [...prev, 'Importing app...'])
-      const res = await api.importGithubRepo({
-        repo_name: configRepo.name,
-        repo_url: configRepo.url,
-        branch: config.branch || 'main',
-        build_command: config.build_cmd?.trim() || undefined,
-        start_command: config.start_cmd?.trim() || undefined,
-        container_port: parseInt(config.port) || 3000,
-        health_path: config.health_path?.trim() || '/health',
-      })
-      setImporting(null)
-      setDeployLogs(prev => [...prev, `App imported: ${configRepo.name}`])
-      const depId = res?.app?.deployment_id
-      if (depId) {
-        setDeployId(depId)
-        setDeployStatus('deploying')
-        setDeployLogs(prev => [...prev, 'Connecting to build log stream...'])
-      } else {
-        setDeployStatus('done')
-        setDeployLogs(prev => [...prev, `Deployment started. Redirecting...`])
-        setTimeout(() => router.push(`/dashboard/apps/${encodeURIComponent(configRepo.name)}`), 1500)
-      }
-    } catch (err) {
-      setError(err.message || 'Failed to deploy')
-      setImporting(null)
-      setDeployStatus('')
-    }
-  }
-
-  // Poll deployment status when deployId is set
+  // Follow the first deployment until it finishes.
   useEffect(() => {
-    if (!deployId) return
-    const interval = setInterval(async () => {
+    if (!deploying?.id || FINAL.includes(deploying.status)) return undefined
+    const t = setInterval(async () => {
       try {
-        const dep = await api.getDeployment(deployId)
-        if (dep) {
-          setDeployStatus(dep.status || 'deploying')
-          if (dep.status === 'SUCCESS' || dep.status === 'FAILED' || dep.status === 'CANCELLED') {
-            clearInterval(interval)
-            setDeployLogs(prev => [...prev, `Deployment ${dep.status}: ${dep.failure_reason || ''}`.trim()])
-          }
-        }
-      } catch (e) { /* ignore */ }
+        const d = await api.getDeployment(deploying.id)
+        if (!d) return
+        setDeploying(x => {
+          const status = d.status || x.status
+          const log = FINAL.includes(status) && !FINAL.includes(x.status) ? [...x.log, `Deployment ${status}${d.failure_reason ? `: ${d.failure_reason}` : ''}`] : x.log
+          return { ...x, status, log }
+        })
+      } catch { /* keep polling */ }
     }, 3000)
-    return () => clearInterval(interval)
-  }, [deployId])
+    return () => clearInterval(t)
+  }, [deploying?.id, deploying?.status])
 
-  const cancelConfig = () => {
-    setConfigRepo(null)
-    setError('')
+  const deploy = async (e) => {
+    e.preventDefault()
+    const r = repo
+    setRepo(null); setError('')
+    setDeploying({ repo: r, id: null, status: 'importing', log: ['Importing app…'] })
+    try {
+      const res = await api.importGithubRepo({
+        repo_name: r.name,
+        repo_url: r.url,
+        branch: config.branch.trim() || 'main',
+        build_command: config.build_cmd.trim() || undefined,
+        start_command: config.start_cmd.trim() || undefined,
+        container_port: parseInt(config.port, 10) || 3000,
+        health_path: config.health_path.trim() || '/health',
+      })
+      const id = res?.app?.deployment_id
+      setDeploying(x => ({ ...x, id, status: id ? 'deploying' : 'SUCCESS', log: [...x.log, `Imported ${r.name}.`, id ? 'Building and deploying…' : 'Deployment started.'] }))
+    } catch (err) { setError(err.message || 'Could not deploy'); setDeploying(null) }
   }
 
-  if (loading) return <Layout title="Import App"><LoadingState /></Layout>
+  if (!repos) return <AppShell title="Import" crumbs={crumbs}><PageLoading /></AppShell>
+
+  const q = search.toLowerCase()
+  const filtered = q ? repos.filter(r => r.full_name.toLowerCase().includes(q) || (r.language || '').toLowerCase().includes(q)) : repos
+  const appHref = (name) => `/dashboard/apps/${encodeURIComponent(name || '')}`
 
   return (
-    <Layout title="Import App">
-      <PageHeader
-        title="Import from GitHub"
-        description="Select a repository to deploy"
-        actions={<Link href="/dashboard/create" className="btn btn-ghost">Manual Setup</Link>}
-      />
+    <AppShell title="Import from GitHub" crumbs={crumbs}>
+      <PageHeader title="Import from GitHub" description="Pick a repository to deploy."
+        actions={<Button variant="outline" asChild><Link href="/dashboard/create"><SquarePen /> Manual setup</Link></Button>} />
+      <ErrorAlert>{error}</ErrorAlert>
 
-      {error && (
+      {deploying ? (
         <Card>
-          <div className="login-error" style={{ display: 'block' }}>{error}</div>
+          <CardHeader>
+            <CardTitle>Deploying {deploying.repo.full_name}</CardTitle>
+            <CardAction><StatusBadge status={deploying.status} /></CardAction>
+          </CardHeader>
+          <CardContent className="grid gap-4">
+            <LogBox lines={deploying.log} />
+            {FINAL.includes(deploying.status) && (
+              <div><Button onClick={() => router.push(appHref(deploying.repo.name))}>Open app <ArrowRight /></Button></div>
+            )}
+          </CardContent>
         </Card>
-      )}
-
-      {notConnected ? (
-        <Card title="Connect GitHub">
-          <p className="text-muted" style={{ marginBottom: 'var(--space-3)' }}>
-            Connect your GitHub account to import repositories.
-          </p>
-          <a href={`${process.env.NEXT_PUBLIC_API_URL || ''}/auth/github`} className="btn btn-primary">
-            Connect GitHub
-          </a>
-          <p className="text-xs text-muted" style={{ marginTop: 'var(--space-2)' }}>
-            Don't have a connected account? Use the{' '}
-            <Link href="/dashboard/create">Manual Setup</Link> wizard instead.
-          </p>
-        </Card>
-      ) : configRepo && !importing && !deployId ? (
-        /* Config step */
-        <Card title={`Configure: ${configRepo.full_name}`}>
-          <div style={{ display: 'grid', gap: 'var(--space-3)' }}>
-            {CONFIG_STEPS.map(s => (
-              <div key={s.id} className="form-group">
-                <label className="form-label">{s.label}</label>
-                <input
-                  type="text"
-                  className="form-input"
-                  placeholder={s.placeholder || s.default}
-                  value={config[s.id] || ''}
-                  onChange={e => setConfig(prev => ({ ...prev, [s.id]: e.target.value }))}
-                />
-              </div>
-            ))}
-            <div style={{ display: 'flex', gap: 'var(--space-2)', marginTop: 'var(--space-2)' }}>
-              <button className="btn btn-ghost" onClick={cancelConfig}>Cancel</button>
-              <button className="btn btn-primary" onClick={handleDeploy} disabled={importing !== null}>
-                {importing ? 'Deploying...' : 'Deploy'}
-              </button>
-            </div>
-          </div>
-        </Card>
-      ) : deployStatus === 'importing' || deployId || deployStatus === 'done' ? (
-        /* Deployment progress */
-        <Card title={`Deploying: ${configRepo?.full_name || ''}`}>
-          <div style={{ marginBottom: 'var(--space-3)' }}>
-            <span className="text-muted">Status: </span>
-            <span className={`badge badge-${deployStatus === 'SUCCESS' ? 'success' : deployStatus === 'FAILED' ? 'error' : 'info'}`}>
-              {deployStatus.toUpperCase()}
-            </span>
-          </div>
-          {deployLogs.length > 0 && (
-            <div style={{ maxHeight: 300, overflow: 'auto' }}>
-              <Terminal lines={deployLogs} id="deploy-log" />
-            </div>
-          )}
-          {(deployStatus === 'SUCCESS' || deployStatus === 'done') && (
-            <div style={{ marginTop: 'var(--space-3)' }}>
-              <Link href={`/dashboard/apps/${encodeURIComponent(configRepo?.name || '')}`} className="btn btn-primary">
-                View App
-              </Link>
-            </div>
-          )}
-          {deployStatus === 'FAILED' && (
-            <div style={{ marginTop: 'var(--space-3)' }}>
-              <Link href={`/dashboard/apps/${encodeURIComponent(configRepo?.name || '')}`} className="btn btn-ghost">
-                View App Details
-              </Link>
-            </div>
-          )}
+      ) : notConnected ? (
+        <Card>
+          <Empty icon={Github} title="Connect GitHub first"
+            action={<Button asChild><a href={`${process.env.NEXT_PUBLIC_API_URL || ''}/auth/github`}><Github /> Connect GitHub</a></Button>}>
+            Sentinel needs access to your repositories to import them. Or use <Link href="/dashboard/create" className="font-medium text-primary hover:underline">manual setup</Link>.
+          </Empty>
         </Card>
       ) : (
         <>
-          <div className="search-bar" style={{ marginBottom: 'var(--space-3)' }}>
-            <input
-              type="text"
-              className="form-input"
-              placeholder="Search repositories..."
-              value={search}
-              onChange={e => setSearch(e.target.value)}
-            />
+          <div className="relative mb-4 max-w-sm">
+            <Search className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
+            <Input className="bg-card pl-8" placeholder="Search repositories" value={search} onChange={e => setSearch(e.target.value)} />
           </div>
-          <Card title={`Repositories (${filtered.length})`}>
+          <Card className="gap-0 py-0">
             {filtered.length === 0 ? (
-              <p className="text-muted">
-                {search ? 'No repositories match your search.' : 'No repositories found.'}
-              </p>
+              <Empty icon={Github} title={search ? 'No repository matches' : 'No repositories found'} />
             ) : (
-              <div className="app-card-grid">
+              <ul className="divide-y">
                 {filtered.map(r => (
-                  <div key={r.full_name} className="app-card" style={{ cursor: 'default' }}>
-                    <div className="app-card-left">
-                      <div className="app-card-avatar">
-                        <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                          <path d="M9 19c-5 1.5-5-2.5-7-3m14 6v-3.87a3.37 3.37 0 0 0-.94-2.61c3.14-.35 6.44-1.54 6.44-7A5.44 5.44 0 0 0 20 4.77 5.07 5.07 0 0 0 19.91 1S18.73.65 16 2.48a13.38 13.38 0 0 0-7 0C6.27.65 5.09 1 5.09 1A5.07 5.07 0 0 0 5 4.77a5.44 5.44 0 0 0-1.5 3.78c0 5.42 3.3 6.61 6.44 7A3.37 3.37 0 0 0 9 18.13V22"/>
-                        </svg>
+                  <li key={r.full_name} className="flex items-center gap-4 px-6 py-4">
+                    <Github className="size-5 shrink-0 text-muted-foreground" />
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-medium">{r.full_name}</span>
+                        {r.private && <Badge variant="secondary"><Lock /> private</Badge>}
+                        {r.language && <Badge variant="outline">{r.language}</Badge>}
                       </div>
-                      <div className="app-card-info">
-                        <div className="app-card-name">{r.full_name}</div>
-                        {r.description && <div className="app-card-desc">{r.description}</div>}
-                        <div style={{ display: 'flex', gap: 'var(--space-2)', marginTop: 'var(--space-1)' }}>
-                          {r.language && <span className="badge badge-info">{r.language}</span>}
-                          {r.private && <span className="badge badge-warning">Private</span>}
-                        </div>
-                      </div>
+                      {r.description && <div className="truncate text-xs text-muted-foreground">{r.description}</div>}
                     </div>
-                    <div className="app-card-right">
-                      {r.registered ? (
-                        <Link href={`/dashboard/apps/${encodeURIComponent(r.name)}`} className="btn btn-ghost btn-sm">View</Link>
-                      ) : (
-                        <button
-                          className="btn btn-primary btn-sm"
-                          onClick={() => openConfig(r)}
-                        >
-                          Deploy
-                        </button>
-                      )}
-                    </div>
-                  </div>
+                    {r.registered
+                      ? <Button variant="outline" size="sm" asChild><Link href={appHref(r.name)}>Open</Link></Button>
+                      : <Button size="sm" onClick={() => { setConfig(DEFAULTS); setRepo(r) }}><Rocket /> Deploy</Button>}
+                  </li>
                 ))}
-              </div>
+              </ul>
             )}
           </Card>
         </>
       )}
-    </Layout>
+
+      <Dialog open={!!repo} onOpenChange={o => { if (!o) setRepo(null) }}>
+        <DialogContent>
+          <form onSubmit={deploy} className="grid gap-4">
+            <DialogHeader>
+              <DialogTitle>Deploy {repo?.full_name}</DialogTitle>
+              <DialogDescription>Leave the commands empty to use the repository&apos;s Dockerfile.</DialogDescription>
+            </DialogHeader>
+            {FIELDS.map(x => (
+              <div key={x.id} className="grid gap-2">
+                <Label htmlFor={`cfg-${x.id}`}>{x.label}</Label>
+                <Input id={`cfg-${x.id}`} className={x.mono ? 'font-mono' : undefined} placeholder={x.placeholder}
+                  value={config[x.id]} onChange={e => setConfig(c => ({ ...c, [x.id]: e.target.value }))} />
+              </div>
+            ))}
+            <DialogFooter>
+              <Button type="button" variant="outline" onClick={() => setRepo(null)}>Cancel</Button>
+              <Button type="submit"><Rocket /> Deploy</Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+    </AppShell>
   )
 }
