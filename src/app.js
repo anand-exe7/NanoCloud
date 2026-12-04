@@ -43,6 +43,9 @@ app.use(cookieParser());
 app.use(hostValidation);
 app.use(timeoutMiddleware);
 
+// Activity trail: the caller's IP for every audit row, and a record of every change and refused request.
+app.use(require('./services/trailService').middleware);
+
 app.use('/', webhookRoutes);
 
 app.use(express.json({ limit: '1mb' }));
@@ -80,6 +83,7 @@ app.use('/', domainRoutes);
 app.use('/', monitoringRoutes);
 app.use('/', teamRoutes);
 app.use('/', auditLogRoutes);
+app.use('/', require('./routes/trail'));
 app.use('/', userRoutes);
 app.use('/', apiDocsRoutes);
 
@@ -118,6 +122,7 @@ app.get('/admin/members', (req, res) => res.sendFile(path.join(frontendOut, 'adm
 app.get('/invite/:token', (req, res) => res.sendFile(path.join(frontendOut, 'invite/[token].html')));
 app.get('/admin/security', (req, res) => res.sendFile(path.join(frontendOut, 'admin/security.html')));
 app.get('/admin/audit', (req, res) => res.sendFile(path.join(frontendOut, 'admin/audit.html')));
+app.get('/admin/trail', (req, res) => res.sendFile(path.join(frontendOut, 'admin/trail.html')));
 
 // Auth pages
 app.get('/login', (req, res) => res.sendFile(path.join(frontendOut, 'login.html')));

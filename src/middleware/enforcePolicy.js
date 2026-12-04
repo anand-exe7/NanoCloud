@@ -21,21 +21,25 @@ function isPageRequest(req) {
   return PAGE_PREFIXES.some((p) => req.path === p || req.path.startsWith(`${p}/`) || req.path.startsWith(p + '.'));
 }
 
-// Optional: Anand's trailService (activity trail). Until it exists, denied attempts still go to the audit log.
-function recordTrail(entry) {
-  try {
-    const trail = require('../services/trailService');
-    if (trail && typeof trail.record === 'function') trail.record(entry);
-  } catch { /* not built yet */ }
-}
-
+// Denied attempts go to the activity trail (services/trailService.js), which writes them to the audit log
+// with the caller's IP. If the trail cannot be loaded, fall back to a plain audit row.
 function deny(req, res, status, message, detail) {
   if (status === 403 || status === 404) {
-    const ip = req.ip || null;
+    const route = `${req.method} ${req.path}`.slice(0, 200);
     try {
-      auditLogService.log(req.user, 'access.denied', 'route', `${req.method} ${req.path}`.slice(0, 200), { ...detail, status });
-    } catch { /* never break the response */ }
-    recordTrail({ user: req.user, action: 'access.denied', app: detail && detail.app, result: 'denied', ip });
+      const trail = require('../services/trailService');
+      trail.record({
+        user: req.user,
+        action: 'access.denied',
+        app: detail && detail.app,
+        result: 'denied',
+        ip: trail.clientIp(req),
+        resource: { type: 'route', id: route },
+        detail: { route, permission: detail && detail.permission, role: detail && detail.role, status },
+      });
+    } catch {
+      try { auditLogService.log(req.user, 'access.denied', 'route', route, { ...detail, status }); } catch { /* never break the response */ }
+    }
   }
   return res.status(status).json({ message });
 }

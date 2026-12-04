@@ -276,6 +276,7 @@ h4 { font-size: var(--text-lg); }
 /* Main Content */
 .main-content {
   flex: 1;
+  min-width: 0; /* let wide tables scroll inside the page instead of widening it */
   margin-left: var(--sidebar-width);
   display: flex;
   flex-direction: column;
@@ -387,6 +388,7 @@ h4 { font-size: var(--text-lg); }
 
 .page-content {
   flex: 1;
+  min-width: 0;
   padding: var(--space-6);
 }
 
