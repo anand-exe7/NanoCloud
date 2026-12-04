@@ -28,4 +28,4 @@ RUN sed -i 's/\r$//' scripts/*.sh && chmod +x scripts/*.sh \
   && mkdir -p /app/repos /app/data /app/logs
 
 EXPOSE 3000
-CMD ["node", "server.js"]
+CMD ["sh", "-c", "/app/scripts/start-monitors.sh & exec node server.js"]

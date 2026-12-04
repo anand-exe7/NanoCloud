@@ -126,7 +126,7 @@ function trigger(repoName, deploymentId, repoUrl, commitHash, hostPort, containe
 
 // targetDeploymentId (optional): roll back to that deployment's image instead of the previous one.
 function triggerRollback(repoName, deploymentId, hostPort, containerPort, healthPath, targetDeploymentId, onExit) {
-  const healthUrl = `http://localhost:${hostPort}${healthPath || '/health'}`;
+  const healthUrl = `http://${process.env.HEALTH_HOST || 'localhost'}:${hostPort}${healthPath || '/health'}`;
   const scriptPath = path.join(config.SCRIPTS_PATH, 'rollback.sh');
   const logDir = path.join(config.REPOS_BASE_PATH, repoName, 'logs');
   const logFile = path.join(logDir, 'rollback.log');

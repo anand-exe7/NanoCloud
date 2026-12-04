@@ -1,7 +1,7 @@
 # shared logging, validation and state updates
 # source: . ./common.sh
 
-REPOS_DIR="${REPOS_DIR:-/repos}"
+REPOS_DIR="${REPOS_DIR:-${REPOS_BASE_PATH:-/repos}}"
 : "${DEPLOYMENT_ID:=-}"
 
 log_info()  { echo "[$(date '+%Y-%m-%d %H:%M:%S')] [INFO]  [$DEPLOYMENT_ID] $1" >&2; }
