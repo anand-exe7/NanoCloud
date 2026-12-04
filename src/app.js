@@ -88,6 +88,7 @@ app.use('/', require('./routes/keys'));
 app.use('/', require('./routes/tunnel'));
 app.use('/', require('./routes/nodeLogs'));
 app.use('/', require('./routes/auditScan'));
+app.use('/', require('./routes/overview'));
 app.use('/', userRoutes);
 app.use('/', apiDocsRoutes);
 

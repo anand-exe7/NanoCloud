@@ -54,6 +54,7 @@ const TABLE = [
   // ---- any signed-in user (the handler filters by what the user may reach) -------------------------------------
   ['GET', '/users/me', 'auth'],
   ['GET', '/orgs/me', 'auth'],
+  ['GET', '/overview', 'auth'],                                     // filtered to the apps this user can reach
   ['GET', '/apps', 'auth'],
   ['GET', '/deployments', 'auth'],
   ['GET', '/projects', 'auth'],
@@ -81,6 +82,7 @@ const TABLE = [
   ['GET', '/audit-log/stats', org('trail.view')],
   ['GET', '/audit-log/verify', org('trail.view')],
   ['GET', '/trail', org('trail.view')],
+  ['GET', '/overview/admin', org('trail.view')],
   ['GET', '/trail/export', org('trail.view')],
   ['GET', '/keys', org('keys.manage')],
   ['POST', '/keys/rotate', org('keys.manage')],

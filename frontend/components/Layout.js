@@ -30,29 +30,40 @@ const navSections = [
   }
 ]
 
+// Admin area: each link shows only to people whose role has that permission (the server refuses anyway).
 const adminNavSections = [
   {
     title: 'Admin',
     items: [
-      { icon: 'monitor', label: 'Dashboard', href: '/admin' },
-      { icon: 'users', label: 'Members', href: '/admin/members' },
-      { icon: 'users', label: 'Users', href: '/admin/users' },
-      { icon: 'lock', label: 'Security', href: '/admin/security' },
-      { icon: 'activity', label: 'Activity Trail', href: '/admin/trail' },
-      { icon: 'lock', label: 'Keys', href: '/admin/keys' },
-      { icon: 'monitor', label: 'Node logs', href: '/admin/nodelogs' },
-      { icon: 'lock', label: 'Security audit', href: '/admin/audit-scan' },
-      { icon: 'activity', label: 'Audit Log', href: '/admin/audit' },
+      { icon: 'monitor', label: 'Dashboard', href: '/admin', perm: 'trail.view' },
+      { icon: 'users', label: 'Members', href: '/admin/members', perm: 'members.manage' },
+      { icon: 'users', label: 'Users', href: '/admin/users', perm: 'members.manage' },
+      { icon: 'lock', label: 'Keys', href: '/admin/keys', perm: 'keys.manage' },
+      { icon: 'activity', label: 'Activity Trail', href: '/admin/trail', perm: 'trail.view' },
+      { icon: 'monitor', label: 'Node logs', href: '/admin/nodelogs', perm: 'node.view' },
+      { icon: 'lock', label: 'Security audit', href: '/admin/audit-scan', perm: 'node.view' },
+      { icon: 'lock', label: 'Security', href: '/admin/security', perm: 'node.view' },
+      { icon: 'activity', label: 'Audit Log', href: '/admin/audit', perm: 'trail.view' },
     ]
   }
 ]
 
+// Keep only the links this person may use; drop sections left empty.
+function forRole(sections, can, hasAccess) {
+  if (!hasAccess) return sections.map(sec => ({ ...sec, items: sec.items.filter(i => !i.perm) })).filter(sec => sec.items.length)
+  return sections.map(sec => ({ ...sec, items: sec.items.filter(i => !i.perm || can(i.perm)) })).filter(sec => sec.items.length)
+}
+
 export default function Layout({ children, title = 'Dashboard', admin = false }) {
-  const { user, logout } = useAuth()
+  const { user, logout, can, access } = useAuth()
   const router = useRouter()
   const [sidebarOpen, setSidebarOpen] = useState(false)
 
-  const sections = admin ? adminNavSections : navSections
+  // Owners also get a way into the admin area from the main sidebar.
+  const mainSections = can && can('trail.view')
+    ? [...navSections, { title: 'Admin', items: [{ icon: 'lock', label: 'Admin console', href: '/admin', perm: 'trail.view' }] }]
+    : navSections
+  const sections = forRole(admin ? adminNavSections : mainSections, can || (() => false), !!access)
   sections._user = user
 
   const stripBasePath = (asPath, basePath) =>
