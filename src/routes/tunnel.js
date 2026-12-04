@@ -21,8 +21,14 @@ router.post('/apps/:repoName/tunnel', apiRateLimiter, async (req, res) => {
   if (typeof body.enabled !== 'boolean') return res.status(400).json({ message: 'enabled must be true or false' });
   try {
     const out = body.enabled
-      ? await tunnelService.start(req.params.repoName, { hours: body.hours, user: req.user })
-      : await tunnelService.stop(req.params.repoName, { user: req.user });
+      ? await tunnelService.start(req.params.repoName, {
+          hours: body.hours,
+          mode: body.mode || 'quick',
+          token: body.token,
+          public_url: body.public_url,
+          user: req.user,
+        })
+      : await tunnelService.stop(req.params.repoName, { user: req.user, clear_token: Boolean(body.clear_token) });
     res.json(out);
   } catch (err) {
     res.status(STATUS[err.code] || 500).json({ message: err.message });

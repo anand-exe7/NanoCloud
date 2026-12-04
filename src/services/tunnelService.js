@@ -23,6 +23,7 @@ const { spawn, execFile } = require('child_process');
 const config = require('../config');
 const appConfigService = require('./appConfigService');
 const auditLogService = require('./auditLogService');
+const { encrypt, decrypt } = require('./encryption');
 const logger = require('./loggerService');
 const { validateRepoName } = require('../middleware/validateInput');
 
@@ -32,6 +33,7 @@ class TunnelError extends Error {
 
 // Exclude Cloudflare's own API endpoint (api.trycloudflare.com) which appears in retry/error logs.
 const URL_RE = /https:\/\/(?!api\.)[a-z0-9-]+\.trycloudflare\.com/i;
+const NAMED_READY_RE = /Registered tunnel connection/i;
 const DEFAULT_HOURS = 24;
 const MAX_HOURS = 168;
 const START_TIMEOUT_MS = Number(process.env.TUNNEL_START_TIMEOUT_MS) || 30000;
@@ -89,14 +91,28 @@ function kill(repo) {
   procs.delete(repo);
 }
 
-/** Spawn cloudflared and wait for its public URL. */
+/** Spawn cloudflared and wait for its public URL (quick) or registered connection (named). */
 function launch(repo, state) {
   return new Promise((resolve) => {
-    const args = ['tunnel', '--no-autoupdate', '--url', state.target.url];
-    if (state.target.host) args.push('--http-host-header', state.target.host);
+    const isNamed = state.mode === 'named';
+    let args;
+    let spawnOpts = { stdio: ['ignore', 'pipe', 'pipe'] };
+    if (isNamed) {
+      let plainToken;
+      try { plainToken = decrypt(state.token_encrypted); } catch {
+        resolve({ ok: false, error: 'Saved tunnel token could not be decrypted; paste a fresh token' });
+        return;
+      }
+      // Pass token via env var (not CLI args) so process listings never expose it.
+      args = ['tunnel', '--no-autoupdate', 'run'];
+      spawnOpts.env = Object.assign({}, process.env, { TUNNEL_TOKEN: plainToken });
+    } else {
+      args = ['tunnel', '--no-autoupdate', '--url', state.target.url];
+      if (state.target.host) args.push('--http-host-header', state.target.host);
+    }
     let child;
     try {
-      child = spawn(bin(), args, { stdio: ['ignore', 'pipe', 'pipe'] });
+      child = spawn(bin(), args, spawnOpts);
     } catch (err) {
       resolve({ ok: false, error: err.message }); return;
     }
@@ -108,17 +124,23 @@ function launch(repo, state) {
     const onData = (buf) => {
       const text = buf.toString();
       tail = (tail + text).slice(-2000);
-      const m = URL_RE.exec(text) || URL_RE.exec(tail);
-      if (m) finish({ ok: true, url: m[0], pid: child.pid });
+      if (isNamed) {
+        if (NAMED_READY_RE.test(text) || NAMED_READY_RE.test(tail)) {
+          finish({ ok: true, url: state.public_url || null, pid: child.pid });
+        }
+      } else {
+        const m = URL_RE.exec(text) || URL_RE.exec(tail);
+        if (m) finish({ ok: true, url: m[0], pid: child.pid });
+      }
     };
     child.stdout.on('data', onData);
     child.stderr.on('data', onData);
     child.on('error', (err) => finish({ ok: false, error: err.code === 'ENOENT' ? 'cloudflared is not installed' : err.message }));
     child.on('exit', (code) => {
-      finish({ ok: false, error: `cloudflared exited (${code}) before giving an address${tail ? `: ${tail.trim().split('\n').pop().slice(0, 200)}` : ''}` });
+      finish({ ok: false, error: `cloudflared exited (${code}) before connecting${tail ? `: ${tail.trim().split('\n').pop().slice(0, 200)}` : ''}` });
       onExit(repo, entry, code);
     });
-    setTimeout(() => finish({ ok: false, error: 'cloudflared did not give an address within 30 seconds' }), START_TIMEOUT_MS).unref();
+    setTimeout(() => finish({ ok: false, error: isNamed ? 'cloudflared did not connect within 30 seconds (check your token)' : 'cloudflared did not give an address within 30 seconds' }), START_TIMEOUT_MS).unref();
   });
 }
 
@@ -156,47 +178,103 @@ async function bringUp(repo, state, user) {
   const up = { ...state, status: 'running', url: r.url, pid: r.pid, error: null, url_since: now.toISOString() };
   saveState(repo, up);
   const p = procs.get(repo);
-  if (p) {
+  if (p && state.expires_at) {
     const ms = Math.max(0, new Date(state.expires_at).getTime() - Date.now());
     p.timer = setTimeout(() => { stop(repo, { reason: 'Switched off automatically (time limit reached)' }).catch(() => {}); }, ms);
     p.timer.unref();
   }
-  audit(user, 'tunnel.url', repo, { url: r.url });
-  logger.log(repo, 'INFO', '-', `Public tunnel up: ${r.url}`);
+  audit(user, 'tunnel.url', repo, { url: r.url, mode: state.mode || 'quick' });
+  logger.log(repo, 'INFO', '-', `Public tunnel up (${state.mode || 'quick'}): ${r.url || 'connected'}`);
   return up;
 }
 
-async function start(repo, { hours, user } = {}) {
+function normalizePublicUrl(raw) {
+  if (raw === undefined || raw === null || String(raw).trim() === '') return null;
+  const trimmed = String(raw).trim();
+  const withScheme = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+  let parsed;
+  try { parsed = new URL(withScheme); } catch {
+    throw new TunnelError('INVALID', 'public_url must be a valid https:// hostname or URL');
+  }
+  if (!['http:', 'https:'].includes(parsed.protocol) || !parsed.hostname) {
+    throw new TunnelError('INVALID', 'public_url must use http:// or https://');
+  }
+  return parsed.origin + (parsed.pathname === '/' ? '' : parsed.pathname.replace(/\/+$/, ''));
+}
+
+async function start(repo, { hours, mode = 'quick', token, public_url, user } = {}) {
   checkRepo(repo);
-  const h = hours === undefined ? DEFAULT_HOURS : Number(hours);
-  if (!Number.isInteger(h) || h < 1 || h > MAX_HOURS) throw new TunnelError('INVALID', `hours must be a whole number from 1 to ${MAX_HOURS}`);
+  if (mode !== 'quick' && mode !== 'named') {
+    throw new TunnelError('INVALID', 'mode must be "quick" or "named"');
+  }
   if (isQuarantined(repo)) throw new TunnelError('QUARANTINED', 'This app is quarantined: release it before making it public');
   const avail = await checkAvailable(true);
   if (!avail.available) throw new TunnelError('UNAVAILABLE', 'cloudflared is not installed on this server');
-  const target = targetFor(repo);
-  kill(repo);
+
+  const existing = readState(repo) || {};
   const now = new Date();
-  const state = {
-    enabled: true, status: 'starting', url: null, pid: null, error: null, target,
-    started_at: now.toISOString(), expires_at: new Date(now.getTime() + h * 3600000).toISOString(), hours: h,
-    started_by: user && user.username ? user.username : null,
-  };
-  saveState(repo, state);
-  procs.set(repo, { child: null, timer: null, restarts: 0, stopping: false });
-  audit(user, 'tunnel.start', repo, { hours: h, via: target.via });
+  let state;
+
+  if (mode === 'named') {
+    let tokenEncrypted = existing.token_encrypted || null;
+    if (token !== undefined && token !== null && String(token).trim() !== '') {
+      const cleanToken = String(token).trim();
+      if (/\s/.test(cleanToken) || cleanToken.length < 20 || cleanToken.length > 2048) {
+        throw new TunnelError('INVALID', 'Invalid Cloudflare tunnel token format');
+      }
+      tokenEncrypted = encrypt(cleanToken);
+    }
+    if (!tokenEncrypted) {
+      throw new TunnelError('INVALID', 'A Cloudflare tunnel token is required for a named tunnel');
+    }
+    const cleanUrl = public_url !== undefined ? normalizePublicUrl(public_url) : (existing.public_url || null);
+    let target = null;
+    try { target = targetFor(repo); } catch { target = { url: null, host: null, via: 'named' }; }
+    kill(repo);
+    state = {
+      enabled: true, mode: 'named', status: 'starting', url: cleanUrl, public_url: cleanUrl,
+      token_encrypted: tokenEncrypted, pid: null, error: null, target: { ...target, via: 'named' },
+      started_at: now.toISOString(), expires_at: null, hours: null,
+      started_by: user && user.username ? user.username : null,
+    };
+    saveState(repo, state);
+    procs.set(repo, { child: null, timer: null, restarts: 0, stopping: false });
+    audit(user, 'tunnel.start', repo, { mode: 'named', public_url: cleanUrl });
+  } else {
+    const h = hours === undefined ? DEFAULT_HOURS : Number(hours);
+    if (!Number.isInteger(h) || h < 1 || h > MAX_HOURS) throw new TunnelError('INVALID', `hours must be a whole number from 1 to ${MAX_HOURS}`);
+    const target = targetFor(repo);
+    kill(repo);
+    state = {
+      enabled: true, mode: 'quick', status: 'starting', url: null, pid: null, error: null, target,
+      token_encrypted: existing.token_encrypted || null, public_url: existing.public_url || null,
+      started_at: now.toISOString(), expires_at: new Date(now.getTime() + h * 3600000).toISOString(), hours: h,
+      started_by: user && user.username ? user.username : null,
+    };
+    saveState(repo, state);
+    procs.set(repo, { child: null, timer: null, restarts: 0, stopping: false });
+    audit(user, 'tunnel.start', repo, { mode: 'quick', hours: h, via: target.via });
+  }
+
   const result = await bringUp(repo, state, user);
   if (result.status !== 'running') throw new TunnelError('FAILED', result.error || 'The tunnel did not start');
   return status(repo);
 }
 
-async function stop(repo, { user, reason } = {}) {
+async function stop(repo, { user, reason, clear_token = false } = {}) {
   checkRepo(repo);
   const existing = readState(repo);
-  if (!procs.has(repo) && (!existing || !existing.enabled)) return status(repo); // nothing to stop
+  if (!clear_token && !procs.has(repo) && (!existing || !existing.enabled)) return status(repo); // nothing to stop
   kill(repo);
   const state = existing || {};
-  saveState(repo, { ...state, enabled: false, status: 'stopped', url: null, pid: null, stopped_at: new Date().toISOString(), stop_reason: reason || null });
-  audit(user, 'tunnel.stop', repo, { reason: reason || 'switched off' });
+  const next = { ...state, enabled: false, status: 'stopped', url: null, pid: null, stopped_at: new Date().toISOString(), stop_reason: reason || null };
+  if (clear_token) {
+    next.token_encrypted = null;
+    next.public_url = null;
+    next.mode = 'quick';
+  }
+  saveState(repo, next);
+  audit(user, 'tunnel.stop', repo, { reason: reason || (clear_token ? 'token cleared' : 'switched off') });
   logger.log(repo, 'INFO', '-', `Public tunnel stopped${reason ? `: ${reason}` : ''}`);
   return status(repo);
 }
@@ -205,11 +283,14 @@ async function status(repo) {
   checkRepo(repo);
   const avail = await checkAvailable();
   const s = readState(repo) || { enabled: false, status: 'stopped' };
+  const cfg = appConfigService.getAppConfig(repo) || {};
   // A tunnel marked running whose process is gone (Sentinel restarted, or the process was killed) is not running.
   const alive = procs.has(repo) && procs.get(repo).child;
   const st = s.status === 'running' && !alive ? 'stopped' : s.status;
   return {
     available: avail.available, version: avail.version,
+    mode: s.mode || 'quick', has_token: Boolean(s.token_encrypted), public_url: s.public_url || null,
+    local_service_url: cfg.host_port ? `http://${process.env.HEALTH_HOST || '127.0.0.1'}:${cfg.host_port}` : null,
     enabled: !!s.enabled && st !== 'stopped', status: st, url: st === 'running' ? s.url : null,
     started_at: s.started_at || null, expires_at: s.expires_at || null, hours: s.hours || DEFAULT_HOURS,
     via: s.target ? s.target.via : null, error: s.error || null, stop_reason: s.stop_reason || null,
@@ -224,7 +305,7 @@ function publicUrl(repo) {
   return s && s.status === 'running' && procs.has(repo) ? s.url : null;
 }
 
-/** On Sentinel start: tunnels that were on come back (with a new address), unless their time is up. */
+/** On Sentinel start: tunnels that were on come back, unless a quick tunnel's time is up. */
 async function startAll() {
   let repos = [];
   try { repos = fs.readdirSync(config.REPOS_BASE_PATH); } catch { return; }
@@ -232,9 +313,15 @@ async function startAll() {
     if (!validateRepoName(repo)) continue;
     const s = readState(repo);
     if (!s || !s.enabled) continue;
+    if (s.mode === 'named') {
+      try { await start(repo, { mode: 'named', user: null }); } catch (err) {
+        logger.log(repo, 'WARN', '-', `Named tunnel could not be restarted: ${err.message}`);
+      }
+      continue;
+    }
     const hoursLeft = (new Date(s.expires_at).getTime() - Date.now()) / 3600000;
     if (!(hoursLeft > 0)) { await stop(repo, { reason: 'Time limit reached while Sentinel was off' }).catch(() => {}); continue; }
-    try { await start(repo, { hours: Math.max(1, Math.ceil(hoursLeft)), user: null }); } catch (err) {
+    try { await start(repo, { mode: 'quick', hours: Math.max(1, Math.ceil(hoursLeft)), user: null }); } catch (err) {
       logger.log(repo, 'WARN', '-', `Public tunnel could not be restarted: ${err.message}`);
     }
   }
