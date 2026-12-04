@@ -16,7 +16,7 @@ const webhookRateLimiter = rateLimit({
 
 const apiRateLimiter = rateLimit({
   windowMs: 60 * 1000,
-  max: 60,
+  max: Number(process.env.API_RATE_LIMIT_MAX) || 60, // per minute per address; tests raise it
   standardHeaders: true,
   legacyHeaders: false,
   handler: logRateLimit,

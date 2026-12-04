@@ -25,6 +25,8 @@ const quarantineRoutes = require('./routes/quarantine');
 const chaosRoutes = require('./routes/chaos');
 const flightRecorderRoutes = require('./routes/flightRecorder');
 const alertRoutes = require('./routes/alerts');
+const memberRoutes = require('./routes/members');
+const enforcePolicy = require('./middleware/enforcePolicy');
 
 const app = express();
 app.set('trust proxy', 1);
@@ -32,7 +34,7 @@ app.set('trust proxy', 1);
 app.use(cors({
   origin: process.env.CORS_ORIGIN ? process.env.CORS_ORIGIN.split(',') : ['http://localhost:3001', 'http://localhost:3000'],
   credentials: true,
-  methods: ['GET', 'POST', 'PATCH', 'DELETE'],
+  methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'],
   allowedHeaders: ['Content-Type', 'Authorization', 'x-api-key'],
 }));
 app.use(helmet({ contentSecurityPolicy: false, crossOriginEmbedderPolicy: false }));
@@ -55,8 +57,12 @@ if (process.env.NODE_ENV !== 'production') {
   });
 }
 
+// Access policy (services/policy.js): who may call what. Deny by default.
+app.use(enforcePolicy);
+
 app.use('/', healthRoutes);
 app.use('/', authRoutes);
+app.use('/', memberRoutes);
 app.use('/', githubRoutes);
 app.use('/', deploymentRoutes);
 app.use('/', appRoutes);
@@ -105,6 +111,9 @@ app.get('/status/:repoName', (req, res) => res.sendFile(path.join(frontendOut, '
 // Admin pages
 app.get('/admin',(req, res) => res.sendFile(path.join(frontendOut, 'admin.html')));
 app.get('/admin/users', (req, res) => res.sendFile(path.join(frontendOut, 'admin/users.html')));
+app.get('/admin/members', (req, res) => res.sendFile(path.join(frontendOut, 'admin/members.html')));
+// Sign-up page for an invite link (public: the link is the credential)
+app.get('/invite/:token', (req, res) => res.sendFile(path.join(frontendOut, 'invite/[token].html')));
 app.get('/admin/security', (req, res) => res.sendFile(path.join(frontendOut, 'admin/security.html')));
 app.get('/admin/audit', (req, res) => res.sendFile(path.join(frontendOut, 'admin/audit.html')));
 

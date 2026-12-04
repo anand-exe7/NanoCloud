@@ -1,10 +1,11 @@
-import { useState } from 'react'
+import { useState, useEffect } from 'react'
 import { useRouter } from 'next/router'
 import Link from 'next/link'
 import Head from 'next/head'
 import { motion, AnimatePresence } from 'framer-motion'
 import { ArrowRight, ArrowLeft, Check } from 'lucide-react'
 import { useAuth } from '../lib/AuthContext'
+import api from '../lib/api'
 import { Logo, ease } from '../components/landing/kit'
 
 function Field({ label, ...props }) {
@@ -31,6 +32,11 @@ export default function LoginPage() {
   const [loading, setLoading] = useState(false)
   const { login, register } = useAuth()
   const router = useRouter()
+  // Only the very first account can be created here. Everyone else joins through an invite link from the owner.
+  const [signupOpen, setSignupOpen] = useState(true)
+  useEffect(() => {
+    api.getSignupStatus().then(s => { if (s && s.open === false) setSignupOpen(false) }).catch(() => {})
+  }, [])
 
   const handleLogin = async (e) => {
     e.preventDefault()
@@ -49,6 +55,7 @@ export default function LoginPage() {
   const handleRegister = async (e) => {
     e.preventDefault()
     setError('')
+    if (!signupOpen) { setError('Sign-up is by invitation. Ask the owner of your organization for an invite link.'); return }
     if (!username || !email || !password || !confirm) { setError('Please fill in all fields.'); return }
     if (password !== confirm) { setError('Passwords do not match.'); return }
     if (password.length < 6) { setError('Password must be at least 6 characters.'); return }

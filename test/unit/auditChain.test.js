@@ -20,6 +20,8 @@ const { getDb } = require('../../src/db');
 const auditLogService = require('../../src/services/auditLogService');
 const auditChain = require('../../src/services/auditChain');
 const app = require('../../src/app');
+// A developer's local .env may switch the chain on (config loads it above): these tests control it themselves.
+delete process.env.AUDIT_CHAIN;
 
 const KEY = process.env.SENTINEL_API_KEY;
 const db = getDb();

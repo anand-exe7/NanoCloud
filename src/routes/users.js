@@ -22,10 +22,15 @@ router.patch('/users/:id', authMiddleware, requireRole('admin'), apiRateLimiter,
     const db = getDb();
     const user = db.prepare('SELECT * FROM users WHERE id = ?').get(req.params.id);
     if (!user) return res.status(404).json({ message: 'User not found' });
-    const { role } = req.body;
+    let { role } = req.body;
     if (role !== undefined) {
-      if (!['admin', 'member', 'viewer'].includes(role)) {
+      // Roles are owner / developer / viewer. The old names (admin, member) are still accepted and mapped.
+      if (!['owner', 'developer', 'viewer', 'admin', 'member'].includes(role)) {
         return res.status(400).json({ message: 'Invalid role' });
+      }
+      role = require('../services/accessService').normalizeRole(role);
+      if (user.role === 'owner' && role !== 'owner' && require('../services/accessService').ownerCount() <= 1) {
+        return res.status(409).json({ message: 'There must always be at least one owner' });
       }
       db.prepare('UPDATE users SET role = ?, updated_at = datetime(\'now\') WHERE id = ?').run(role, req.params.id);
     }

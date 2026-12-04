@@ -26,6 +26,7 @@ GitHub push (main)
 | **Failure Playbooks** | The autopsy turns into a "likely cause" and a fix button (port mismatch, missing variable, database unreachable, out of memory, …). |
 | **Alerts** | Slack and Discord messages for crashes, rollbacks, failed deploys and quarantines, with an autopsy link and a signed 24-hour one-click rollback link. |
 | **Versions** | A list of previous versions and a one-click rollback to any of them whose image still exists. |
+| **Roles, members and invites** | One organization with Owner, Developer and Viewer roles, invite links, per-app access, and one access table that every route must be listed in (unlisted routes are refused). Role changes and removals take effect at once. |
 | **Public status page** | Optional, off by default: whether the app is up and a short incident list. No logs, variables or commits are ever shown. |
 
 ### Safety add-ons (all off by default and fail open)
@@ -47,7 +48,7 @@ A problem in a check never fails your deploy.
 
 - **One server only.** Rollback goes to retained images (the active and previous ones are always kept).
 - **Safe Rollout is verify-then-replace,** not a zero-downtime traffic switch: there is a short replace window.
-- **No per-user ownership of apps in the API.** Any signed-in user can reach any app. Run Sentinel for a team that trusts its members, not for strangers' code (see `SECURITY_AUDIT.md`).
+- **Access is per person, with three roles.** Owner, Developer and Viewer; "Admin" is folded into Owner for now, and there are no team-based grants yet. Invites are links you copy yourself (no email). Containers still share one server, so run Sentinel for a team that trusts its members, not for strangers' code.
 - **The audit chain** cannot see deletion of the very newest rows unless you saved the latest hash elsewhere, and someone holding both the database and the key could rebuild it.
 - **The status page has no uptime percentage:** Sentinel does not keep health-check history, so it reports incidents instead.
 - **CVE Gate** finds known vulnerabilities only.
@@ -65,7 +66,7 @@ npm run build:frontend      # builds the dashboard into frontend/out
 npm run dev                 # or: npm run prod  (PM2)
 ```
 
-Create the first admin by setting `ADMIN_USERNAME` and `ADMIN_PASSWORD` in `.env` before the first start.
+Create the first Owner by setting `ADMIN_USERNAME` and `ADMIN_PASSWORD` in `.env` before the first start, or just open the login page and create the first account: the very first user becomes the Owner. After that, add people from **Admin → Members → Invite someone**.
 
 Main settings (see `.env.example` for every switch):
 
@@ -78,7 +79,9 @@ Main settings (see `.env.example` for every switch):
 | `DATA_PATH` | `./data` | SQLite database folder |
 | `BASE_URL` | `BACKEND_URL` | Public URL used in alert links. Include `/sentinel` if nginx serves the dashboard there |
 | `ALERT_WEBHOOK_URL` | — | Legacy raw webhook for failed deploys (https). Per-app Slack/Discord is set in the dashboard |
-| `ADMIN_USERNAME`, `ADMIN_PASSWORD` | — | Seeds the first admin user |
+| `ADMIN_USERNAME`, `ADMIN_PASSWORD` | — | Seeds the first Owner |
+| `ORG_NAME` | `My Organization` | Name of the organization (can be renamed in Admin → Members) |
+| `OPEN_SIGNUP` | off | `1` lets anyone sign up as a Viewer. Default: the first user is the Owner and everyone else needs an invite |
 
 Behind nginx, the dashboard is served under `/sentinel` and nginx strips that prefix (see `nginx.conf`). In development (`NODE_ENV` not `production`) the server strips it itself.
 

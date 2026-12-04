@@ -35,6 +35,7 @@ const adminNavSections = [
     title: 'Admin',
     items: [
       { icon: 'monitor', label: 'Dashboard', href: '/admin' },
+      { icon: 'users', label: 'Members', href: '/admin/members' },
       { icon: 'users', label: 'Users', href: '/admin/users' },
       { icon: 'lock', label: 'Security', href: '/admin/security' },
       { icon: 'activity', label: 'Audit Log', href: '/admin/audit' },
@@ -64,6 +65,7 @@ export default function Layout({ children, title = 'Dashboard', admin = false })
     '/dashboard/monitoring': 'Monitoring',
     '/dashboard/activity': 'Activity',
     '/admin': 'Admin Console',
+    '/admin/members': 'Admin - Members',
     '/admin/users': 'Admin - Users',
     '/admin/security': 'Admin - Security',
     '/admin/audit': 'Admin - Audit Log',

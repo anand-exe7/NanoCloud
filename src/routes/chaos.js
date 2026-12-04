@@ -13,10 +13,9 @@ const router = express.Router();
 
 const STATUS_BY_CODE = { INVALID: 400, DISABLED: 403, BUSY: 409, QUARANTINED: 409, COOLDOWN: 429, NO_CONTAINER: 404 };
 
+// Reach check. WHO may run a drill (owner, or the developer who created the app) is decided by enforcePolicy.
 function isOwnerOrAdmin(repoName, user) {
-  if (user.id === 0 || user.role === 'admin' || user.role === 'owner') return true; // admin API key / admin users
-  const db = require('../db').getDb();
-  return !!db.prepare('SELECT id FROM app_configs WHERE repo_name = ? AND user_id = ?').get(repoName, user.id);
+  return require('../services/accessService').hasAppAccess(user, repoName);
 }
 
 function guard(req, res) {

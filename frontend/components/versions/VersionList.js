@@ -3,9 +3,11 @@
 import { useState, useEffect, useCallback } from 'react'
 import { Card, Badge, LoadingState } from '../ui'
 import api from '../../lib/api'
+import { useAuth } from '../../lib/AuthContext'
 import { formatDate } from '../../lib/utils'
 
 export default function VersionList({ repoName }) {
+  const { can } = useAuth() // rolling back needs the "deploy" permission; viewers only look
   const [versions, setVersions] = useState(null)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
@@ -61,7 +63,7 @@ export default function VersionList({ repoName }) {
               </div>
               <div className="text-xs text-muted">{v.deployed_at ? formatDate(v.deployed_at) : ''}</div>
             </div>
-            {!v.active && (
+            {!v.active && can('app.deploy', repoName) && (
               <div style={{ display: 'flex', gap: 'var(--space-2)' }}>
                 <button className="btn btn-outline btn-sm" disabled={busy === v.deployment_id || missing}
                   title={missing ? 'The image for this version was cleaned up, so it cannot be restored' : ''}

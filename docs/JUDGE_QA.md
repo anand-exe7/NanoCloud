@@ -94,10 +94,11 @@ A. Plainly:
 - **Docker apps only**, and GitHub as the source.
 
 **Q12. Is it secure for a team?**
-A. The basics are done and audited: HMAC-verified webhooks, JWT auth with roles, rate limiting, input validation, AES-256-GCM encrypted environment variables, non-root containers with capabilities dropped. **One known gap, documented in `SECURITY_AUDIT.md`: there is no per-user ownership of apps, so any authenticated user can read or modify any app.** That is fine for a trusted small team sharing a server, and **not** fine for hosting strangers' code. We list it as an accepted risk, not a solved problem.
+A. The basics are done and audited: HMAC-verified webhooks, JWT auth, rate limiting, input validation, AES-256-GCM encrypted environment variables, non-root containers with capabilities dropped. Access control is **roles you can explain in one line each**: an **Owner** runs everything, a **Developer** deploys and edits settings on the apps they create or are given, a **Viewer** can only look and never sees variable values. Every route is listed in **one access table**; a route that is not listed is refused, and a test fails if one is missing. Role changes and removals take effect immediately, even for people who are signed in, and denied attempts are written to the audit log.
+Honest limits: three roles only (Admin is folded into Owner), access is per person (no team grants yet), and invites are links you copy yourself because there is no email.
 
 **Q13. Can I host other people's untrusted code on it?**
-A. No, we don't recommend it. Containers share the host kernel and a Docker network, and there is no per-user ownership. It is built for a team that trusts its own members. We do have **Quarantine** for the case where one of *your* apps is compromised: freeze it, cut its network, save evidence.
+A. No, we don't recommend it. Roles control who can use the **platform**, but containers still share the host kernel and a Docker network. It is built for a team that trusts its own members. We do have **Quarantine** for the case where one of *your* apps is compromised: freeze it, cut its network, save evidence.
 
 **Q14. What does the AI part do, and does it work?**
 A. Optional and off by default: Claude can review the code diff before deploy and suggest a root cause from an autopsy. The pieces are unit-tested with mocked responses. **The backend path has not been run against the live Claude API yet**, so we describe it as implemented but not live-verified.

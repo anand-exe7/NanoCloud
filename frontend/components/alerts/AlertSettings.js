@@ -3,6 +3,7 @@
 import { useState, useEffect } from 'react'
 import { Card, LoadingState } from '../ui'
 import api from '../../lib/api'
+import { useAuth } from '../../lib/AuthContext'
 
 const EVENT_LABELS = {
   crash: 'The app crashes',
@@ -12,6 +13,8 @@ const EVENT_LABELS = {
 }
 
 export default function AlertSettings({ repoName }) {
+  const { can } = useAuth()
+  const canManage = can('app.manage', repoName) // viewers can read the settings but not change them
   const [form, setForm] = useState(null)
   const [msg, setMsg] = useState({ text: '', err: false })
   const [busy, setBusy] = useState('')
@@ -61,11 +64,11 @@ export default function AlertSettings({ repoName }) {
       <div style={{ display: 'grid', gap: 'var(--space-3)' }}>
         <div className="form-group">
           <label className="form-label">Slack webhook URL</label>
-          <input className="form-input" type="text" autoComplete="off" placeholder="https://hooks.slack.com/services/…" value={form.slack_url} onChange={e => set({ slack_url: e.target.value })} />
+          <input className="form-input" type="text" autoComplete="off" placeholder="https://hooks.slack.com/services/…" value={form.slack_url} disabled={!canManage} onChange={e => set({ slack_url: e.target.value })} />
         </div>
         <div className="form-group">
           <label className="form-label">Discord webhook URL</label>
-          <input className="form-input" type="text" autoComplete="off" placeholder="https://discord.com/api/webhooks/…" value={form.discord_url} onChange={e => set({ discord_url: e.target.value })} />
+          <input className="form-input" type="text" autoComplete="off" placeholder="https://discord.com/api/webhooks/…" value={form.discord_url} disabled={!canManage} onChange={e => set({ discord_url: e.target.value })} />
           <p className="text-xs text-muted">Leave a field empty to remove that channel. Saved URLs are hidden here for safety.</p>
         </div>
 
@@ -73,7 +76,7 @@ export default function AlertSettings({ repoName }) {
           <div className="form-label">Send an alert when</div>
           {form.available_events.map(e => (
             <label key={e} style={{ display: 'flex', gap: 'var(--space-2)', alignItems: 'center', padding: '4px 0' }}>
-              <input type="checkbox" checked={form.enabled_events.includes(e)} onChange={() => toggleEvent(e)} />
+              <input type="checkbox" checked={form.enabled_events.includes(e)} disabled={!canManage} onChange={() => toggleEvent(e)} />
               <span className="text-sm">{EVENT_LABELS[e] || e}</span>
             </label>
           ))}
@@ -81,7 +84,7 @@ export default function AlertSettings({ repoName }) {
 
         <div>
           <label style={{ display: 'flex', gap: 'var(--space-2)', alignItems: 'center' }}>
-            <input type="checkbox" checked={form.status_page_public} onChange={e => set({ status_page_public: e.target.checked })} />
+            <input type="checkbox" checked={form.status_page_public} disabled={!canManage} onChange={e => set({ status_page_public: e.target.checked })} />
             <span className="text-sm">Public status page</span>
           </label>
           <p className="text-xs text-muted">
@@ -91,8 +94,12 @@ export default function AlertSettings({ repoName }) {
         </div>
 
         <div style={{ display: 'flex', gap: 'var(--space-2)', alignItems: 'center', flexWrap: 'wrap' }}>
-          <button className="btn btn-primary" onClick={save} disabled={!!busy}>{busy === 'save' ? 'Saving…' : 'Save'}</button>
-          <button className="btn btn-outline" onClick={test} disabled={!!busy}>{busy === 'test' ? 'Sending…' : 'Send test alert'}</button>
+          {canManage ? (
+            <>
+              <button className="btn btn-primary" onClick={save} disabled={!!busy}>{busy === 'save' ? 'Saving…' : 'Save'}</button>
+              <button className="btn btn-outline" onClick={test} disabled={!!busy}>{busy === 'test' ? 'Sending…' : 'Send test alert'}</button>
+            </>
+          ) : <span className="text-sm text-muted">You can see these settings but not change them.</span>}
           {msg.text && <span className="text-sm" style={{ color: msg.err ? 'var(--danger, #c0392b)' : 'inherit' }}>{msg.text}</span>}
         </div>
         <p className="text-xs text-muted">Crash alerts include a link to the autopsy and a one-click rollback link that works for 24 hours.</p>

@@ -6,6 +6,7 @@ import { useState, useEffect } from 'react'
 import { Card, Badge, LoadingState } from '../ui'
 import AiReviewCard from './AiReviewCard'
 import api from '../../lib/api'
+import { useAuth } from '../../lib/AuthContext'
 import { formatDate } from '../../lib/utils'
 
 function Finding({ f, kind, onAddVariable }) {
@@ -32,6 +33,7 @@ function Finding({ f, kind, onAddVariable }) {
 }
 
 export default function PreflightReport({ repoName, deploymentId, onAddVariable }) {
+  const { can } = useAuth() // a new scan needs the "deploy" permission; reading a saved report does not
   const [report, setReport] = useState(null)
   const [loading, setLoading] = useState(!!deploymentId)
   const [running, setRunning] = useState(false)
@@ -56,7 +58,7 @@ export default function PreflightReport({ repoName, deploymentId, onAddVariable 
   const deps = report?.dependencies
 
   return (
-    <Card title="Pre-flight Guard" actions={<button className="btn btn-outline btn-sm" onClick={dryRun} disabled={running}>{running ? 'Scanning…' : 'Scan current source'}</button>}>
+    <Card title="Pre-flight Guard" actions={can('app.deploy', repoName) ? <button className="btn btn-outline btn-sm" onClick={dryRun} disabled={running}>{running ? 'Scanning…' : 'Scan current source'}</button> : null}>
       {loading ? <LoadingState /> : (
         <>
           {error && <p className="text-muted text-sm">{error}</p>}
