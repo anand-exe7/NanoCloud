@@ -4,6 +4,7 @@
 //   GET  /apps/:repoName/logs/stream     running app's live redacted logs (SSE)
 //   GET  /apps/:repoName/autopsies       crash autopsy list for an app
 //   GET  /autopsies/:id                  single crash autopsy detail
+//   POST /autopsies/:id/explain          optional AI root-cause summary (AI_ROOT_CAUSE=1)
 //   POST /apps/:repoName/crashes         record a detected crash and trigger recovery
 
 const express = require('express');
@@ -90,6 +91,20 @@ router.get('/autopsies/:id', authMiddleware, apiRateLimiter, (req, res) => {
     return res.status(404).json({ message: 'Autopsy not found' });
   }
   res.json(autopsy);
+});
+
+router.post('/autopsies/:id/explain', authMiddleware, apiRateLimiter, async (req, res) => {
+  const { id } = req.params;
+  if (!validateDeploymentId(id)) return res.status(400).json({ message: 'Invalid autopsy ID' });
+
+  const autopsy = flightRecorder.getAutopsy(id);
+  if (!autopsy || !requireAppOwnership(autopsy.repo_name, req.user.id)) {
+    return res.status(404).json({ message: 'Autopsy not found' });
+  }
+  const summary = await flightRecorder.explainWithAI(autopsy);
+  if (!summary) return res.json({ status: 'unavailable', ai_root_cause: autopsy.ai_root_cause });
+  const updated = flightRecorder.updateAutopsy(id, { ai_root_cause: summary });
+  res.json({ status: 'ok', ai_root_cause: updated.ai_root_cause, note: 'AI-generated, please verify' });
 });
 
 router.post('/apps/:repoName/crashes', authMiddleware, apiRateLimiter, (req, res) => {

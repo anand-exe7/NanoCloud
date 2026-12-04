@@ -16,6 +16,7 @@ while true; do
         HOST_PORT_FILE="$app_dir/host_port.txt"
 
         [ -f "$HOST_PORT_FILE" ] || continue
+        [ ! -f "$app_dir/quarantined.txt" ] || continue
 
         if [ -f "$MONITOR_PID_FILE" ]; then
             OLD_PID=$(cat "$MONITOR_PID_FILE")

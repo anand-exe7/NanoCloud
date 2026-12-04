@@ -183,8 +183,20 @@ t('detectCrash identifies oom, restart_loop, exit_code, health_fail, and healthy
   );
 });
 
-t('detectCrash returns null when no active_container.txt exists', () => {
+t('detectCrash returns null when no active_container.txt exists or app is quarantined', () => {
   assert.strictEqual(flightRecorder.detectCrash('unstarted'), null);
+
+  const marker = path.join(REPOS, 'myapp', 'quarantined.txt');
+  fs.writeFileSync(marker, 'quarantined\n');
+  try {
+    const res = withSpawnSyncStub(
+      (cmd) => (cmd === 'docker' ? { status: 0, stdout: '{"Running":false,"OOMKilled":true,"ExitCode":137}\t0', stderr: '' } : undefined),
+      () => flightRecorder.detectCrash('myapp'),
+    );
+    assert.strictEqual(res, null);
+  } finally {
+    fs.unlinkSync(marker);
+  }
 });
 
 // ---- captureAutopsy + SQLite + commit diff ----
@@ -309,6 +321,33 @@ t('POST /apps/:repo/crashes creates autopsy retrievable via list and detail endp
     const detail = await api('GET', `/autopsies/${created.body.id}`);
     assert.strictEqual(detail.status, 200);
     assert.strictEqual(detail.body.reason, 'oom');
+
+    // AI explain is off by default (returns unavailable without calling Anthropic)
+    const off = await api('POST', `/autopsies/${created.body.id}/explain`);
+    assert.strictEqual(off.status, 200);
+    assert.strictEqual(off.body.status, 'unavailable');
+
+    // AI explain works and persists when AI_ROOT_CAUSE=1 + ANTHROPIC_API_KEY
+    const realFetch = global.fetch;
+    process.env.AI_ROOT_CAUSE = '1';
+    process.env.ANTHROPIC_API_KEY = 'test-anthropic-key';
+    global.fetch = async (url, opts) => {
+      if (String(url).includes('anthropic.com')) {
+        return { ok: true, json: async () => ({ content: [{ type: 'text', text: 'Likely OOM after server.js change.' }] }) };
+      }
+      return realFetch(url, opts);
+    };
+    try {
+      const explained = await api('POST', `/autopsies/${created.body.id}/explain`);
+      assert.strictEqual(explained.status, 200);
+      assert.strictEqual(explained.body.status, 'ok');
+      assert.strictEqual(explained.body.ai_root_cause, 'Likely OOM after server.js change.');
+      assert.strictEqual(flightRecorder.getAutopsy(created.body.id).ai_root_cause, 'Likely OOM after server.js change.');
+    } finally {
+      global.fetch = realFetch;
+      delete process.env.AI_ROOT_CAUSE;
+      delete process.env.ANTHROPIC_API_KEY;
+    }
   } finally {
     pipelineService.triggerRollback = realRollback;
     cp.spawnSync = realSync;

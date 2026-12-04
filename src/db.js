@@ -79,6 +79,14 @@ function runMigrations() {
     `);
     db.prepare('INSERT INTO _schema_version (version) VALUES (4)').run();
   }
+
+  if (version < 5) {
+    const hasAiRootCause = db.prepare("SELECT COUNT(*) as c FROM pragma_table_info('autopsies') WHERE name = 'ai_root_cause'").get().c > 0;
+    if (!hasAiRootCause) {
+      db.exec('ALTER TABLE autopsies ADD COLUMN ai_root_cause TEXT');
+    }
+    db.prepare('INSERT INTO _schema_version (version) VALUES (5)').run();
+  }
 }
 
 function initSchema() {
@@ -259,7 +267,8 @@ function initSchema() {
       rolled_back_to TEXT,
       rollback_status TEXT NOT NULL DEFAULT 'none',
       alert_sent INTEGER NOT NULL DEFAULT 0,
-      suggestions TEXT NOT NULL DEFAULT '[]'
+      suggestions TEXT NOT NULL DEFAULT '[]',
+      ai_root_cause TEXT
     );
 
     CREATE INDEX IF NOT EXISTS idx_autopsies_repo ON autopsies(repo_name, detected_at);

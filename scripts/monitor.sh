@@ -45,7 +45,7 @@ report_crash() {
 
 while true
 do
-    if [ ! -f "$ACTIVE_CONTAINER_FILE" ]; then
+    if [ -f "$REPO_DIR/quarantined.txt" ] || [ ! -f "$ACTIVE_CONTAINER_FILE" ]; then
         sleep 30
         continue
     fi
