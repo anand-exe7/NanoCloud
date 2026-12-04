@@ -14,13 +14,13 @@ These are the extra features on top of the core platform. The core plan, per-per
 
 | # | Add-on | Type | Owner | Effort | Switch | Status |
 |---|---|---|---|---|---|---|
-| 1 | Dependency CVE Gate | cyber | Vinoth | ~3 h | `GUARD_CVE=1` | scanner and tests written on `feat/addon-cve-gate` (WIP); wiring pending |
-| 2 | Quarantine / incident mode | cyber | Vinoth (backend), Anand (button) | ~2 h | always available, owner/admin only | skeleton only |
+| 1 | Dependency CVE Gate | cyber | Vinoth | ~3 h | `GUARD_CVE=1` | built and tested; off by default |
+| 2 | Quarantine / incident mode | cyber | Vinoth (backend), Anand (button) | ~2 h | always available, owner/admin only | built and tested |
 | 3 | Tamper-evident audit log | cyber | Anand | ~2 h | `AUDIT_CHAIN=1` | skeleton only |
 | 4 | Failure Playbooks | explain | Mirudull | ~3 h | on with the autopsy | skeleton only |
-| 5 | Env Drift Check | prevent | Vinoth | ~2 h | `GUARD_ENV_DRIFT=1` | skeleton only |
-| 6 | Chaos Drill | prove | Vinoth (endpoint), Anand (button), uses Mirudull's autopsy | ~2 h | `CHAOS_DRILL=1` | skeleton only |
-| 7 | AI Review | prevent | Vinoth (~4 h), Anand (~1 h card) | ~5 h | `AI_REVIEW=1` + `ANTHROPIC_API_KEY` | skeleton only |
+| 5 | Env Drift Check | prevent | Vinoth | ~2 h | `GUARD_ENV_DRIFT=1` | built and tested; off by default |
+| 6 | Chaos Drill | prove | Vinoth (endpoint), Anand (button), uses Mirudull's autopsy | ~2 h | `CHAOS_DRILL=1` | backend built and tested; off by default |
+| 7 | AI Review | prevent | Vinoth (~4 h), Anand (~1 h card) | ~5 h | `AI_REVIEW=1` + `ANTHROPIC_API_KEY` | backend built and tested (not run against the live Claude API); off by default |
 
 Cut order if time runs short: **3, then 2, then 7, then 1.** Keep 4, 5 and 6, which carry the demo. Total is about 19 person-hours on top of the core.
 
@@ -45,9 +45,10 @@ Cut order if time runs short: **3, then 2, then 7, then 1.** Keep 4, 5 and 6, wh
 
 **Notes from the first build:** the OSV batch call returns only advisory IDs, so severity and fixed version need one extra lookup per advisory. A critical or high finding in a dev-only dependency is downgraded to a warning, so dev tooling never blocks a deploy.
 
-**Files**
-- Written (on `feat/addon-cve-gate`): `src/services/dependencyScanner.js`, `test/unit/dependencyScanner.test.js`.
-- Still to edit: `scripts/preflight-cli.js` (call the scanner when `GUARD_CVE=1`), `src/routes/versions.js` (dry-run route), `.env.example`, `test/run-unit.sh`, `frontend/components/preflight/PreflightReport.js` (show advisories).
+**Files (done)**
+- `src/services/dependencyScanner.js`, `scripts/preflight-cli.js` (runs it when `GUARD_CVE=1`), `src/routes/versions.js` (dry-run route, 7 s budget because of the app's 10 s request timeout), `.env.example`.
+- Tests: `dependencyScanner.test.js`, `cve_stage.test.js` (through `preflight.sh` against a local fake OSV); also checked once against the real OSV.
+- Still for Anand: show the advisories in `frontend/components/preflight/PreflightReport.js`. Each finding carries `package`, `version`, `severity` and `advisories[]` (`id`, `severity`, `fixed`); the report has a `dependencies` summary `{ checked, vulnerable, skipped }`.
 
 ---
 
@@ -66,9 +67,18 @@ Cut order if time runs short: **3, then 2, then 7, then 1.** Keep 4, 5 and 6, wh
 
 **Limits:** it is not full forensics (no memory dump). The monitor change touches `monitor.sh`, which Mirudull also edits, so agree on it first.
 
-**Files**
-- New skeletons: `src/services/quarantineService.js`, `src/routes/quarantine.js`, `frontend/components/security/QuarantineButton.js`.
-- Existing files to edit later: `scripts/monitor.sh` and `scripts/start-monitors.sh` (skip quarantined apps), `src/app.js` (mount the route), `src/services/auditLogService.js` (audit entry), `src/services/alertService.js` (alert).
+**Notes from the build**
+- The marker file `repos/<app>/quarantined.txt` is written first. While it exists: `monitor.sh` idles, `start-monitors.sh` starts no monitor, and `pipeline.sh` and `rollback.sh` refuse to run (a deploy would replace the evidence).
+- Everything in the evidence bundle is secret-masked (environment values in `docker inspect`, log lines, process arguments), and files are owner-only (`0600`/`0700`).
+- Each evidence item is best effort and containment still happens if one fails. If nothing could be frozen the API answers HTTP 500 with `contained: false`, and the marker stays so automation keeps away.
+- Release restarts the container: after a network disconnect and reconnect its published ports must be bound again (verified with a real container).
+- API: `POST /apps/:repo/quarantine` (body `{ reason? }`), `POST .../release`, `GET /apps/:repo/quarantine`, `GET .../evidence` (`.tar.gz`). Owner or admin only; others get 404.
+
+**Files (done)**
+- `src/services/quarantineService.js`, `src/routes/quarantine.js` (mounted in `src/app.js`), `scripts/monitor.sh`, `scripts/start-monitors.sh`, `scripts/pipeline.sh`, `scripts/rollback.sh`.
+- Tests: `quarantine_guards.test.sh`, `quarantine_service.test.js`, `quarantine_api.test.js`, `quarantine_e2e.test.js` (real container).
+- Still for Anand: `frontend/components/security/QuarantineButton.js`. The alert is a hook only: it calls `alertService.sendQuarantineAlert` if Anand's service defines it.
+- The `monitor.sh` change is small (one skip block); tell Mirudull before merging.
 
 ---
 
@@ -130,9 +140,18 @@ Cut order if time runs short: **3, then 2, then 7, then 1.** Keep 4, 5 and 6, wh
 
 **Limits:** dynamic reads like `process.env[name]` can't be resolved, and frameworks that inject variables can cause false alarms. It is advisory only.
 
-**Files**
-- New skeleton: `src/services/envDriftScanner.js`.
-- Existing files to edit later: `scripts/preflight-cli.js` (call it when `GUARD_ENV_DRIFT=1`, pass the variable names from `repos/<app>/.env.deployment`), `.env.example`, `frontend/components/preflight/PreflightReport.js`.
+**Notes from the build**
+- The variable names come from `repos/<app>/.env.deployment` (the file the webhook writes just before each deploy, which is what the container gets) in the pipeline, and straight from the database (names only, nothing decrypted) in the dry-run route. Variables set by Dockerfile `ENV` lines count as set.
+- Test files and folders (`test/`, `*.test.js`, `test_*.py`, `*_test.go`, ...), `node_modules` and build output are skipped. Symlinks are not followed.
+- A read is **optional** when the code gives it a default (`|| 'x'`, `??`, `.get(x, default)`) or treats absence as normal: `if (process.env.X)`, `!process.env.X`, `process.env.X ? a : b`, `process.env.X !== '0'`, or `const x = process.env.X; if (!x) ...` (also in Python and Go). This cut false alarms on Sentinel's own code from 6 to 0. It is a heuristic and stays advisory.
+- A name read with a default in one place but without one in another counts as required. Go's `os.Getenv` has no default mechanism, so it is treated as required; `os.LookupEnv` is optional.
+- Advisory only: it adds warnings and never changes `blocking` or `passed`, even in `block` mode.
+- The report gains `env_drift: { reads, missing: [names], skipped }`; each warning is `{ rule: 'missing-env-var', file, line, message, name }`.
+
+**Files (done)**
+- `src/services/envDriftScanner.js`, `scripts/preflight-cli.js`, `scripts/preflight.sh` (exports the env file path), `src/routes/versions.js` (dry-run route), `.env.example`.
+- Tests: `envDriftScanner.test.js` (18 cases), `env_drift_stage.test.js` (through `preflight.sh`), plus a dry-run route case in `versions_api.test.js`.
+- Still for Anand: the "[Add variable]" link in `frontend/components/preflight/PreflightReport.js` (use `warning.name` to prefill the env page).
 
 ---
 
@@ -150,9 +169,19 @@ Cut order if time runs short: **3, then 2, then 7, then 1.** Keep 4, 5 and 6, wh
 
 **Limits:** the app is genuinely down for the recovery time, so the dialog must say so. It depends on Mirudull's detection being built first.
 
-**Files**
-- New skeletons: `src/services/chaosService.js`, `src/routes/chaos.js`, `frontend/components/chaos/ChaosDrillButton.js`.
-- Existing files to edit later: `src/services/flightRecorder.js` (honour the `drill` flag), `src/services/alertService.js` (label drill alerts), `src/app.js` (mount the route).
+**Notes from the build**
+- **Docker does not restart a container that was killed with `docker kill`** (checked on this Docker: it stays `exited` even with `--restart unless-stopped`). So recovery cannot come from Docker. Today it comes from `monitor.sh` (a rollback after 5 failed checks, about 2.5 minutes) and, later, Mirudull's crash handler.
+- The drill therefore **measures** the platform: `killed` -> `down` (first failed health check) -> `recovered` (health is back). If nothing recovers the app within `CHAOS_RECOVERY_TIMEOUT_SECONDS` (default 240), the drill **starts the container itself** so it never leaves the app dead, and reports `not_recovered` with `restored_by_sentinel: true`. That outcome is itself the useful finding: "your app does not recover on its own".
+- The record says whether the app came back on the **same image or after a rollback** (`image_before`, `image_after`, `rolled_back`). A recovery by `monitor.sh` reverts to the previous version, so the UI dialog must say so.
+- `detection_seconds` is when the drill first saw the app down. The platform's own detection time will come from the autopsy (`autopsy_id` is reserved for the Flight Recorder to fill in).
+- Safety: the server-wide switch `CHAOS_DRILL=1`; owner or admin only; the API requires `{ "confirm": true }`; refused when the app is quarantined, a deploy or rollback is in progress (stale ones are ignored), another drill is running (409) or the cooldown has not passed (429, `CHAOS_COOLDOWN_SECONDS`, default 600).
+- API: `POST /apps/:repo/chaos` (202, returns `poll` URL), `GET /apps/:repo/chaos/:drillId` (poll it). Statuses: `killed`, `down`, `recovered`, `not_recovered`, `abandoned`. Records live in `repos/<app>/chaos/<drillId>.json`.
+- Hook for Mirudull: `chaosService.activeDrill(repoName)` returns the drill in progress (or null); the Flight Recorder can call it to mark its autopsy `drill: true`.
+
+**Files (done)**
+- `src/services/chaosService.js`, `src/routes/chaos.js` (mounted in `src/app.js`), `.env.example`.
+- Tests: `chaos_service.test.js` (fake docker, scripted platform), `chaos_api.test.js`, `chaos_e2e.test.js` (real container: kill, platform restart, and the safety-net restore).
+- Still for Anand: `frontend/components/chaos/ChaosDrillButton.js`, and labelling drill alerts "DRILL" in `alertService`. Still for Mirudull: honour `activeDrill()` in `flightRecorder.js`.
 
 ---
 
@@ -177,9 +206,20 @@ Cut order if time runs short: **3, then 2, then 7, then 1.** Keep 4, 5 and 6, wh
 
 **Bonus:** the same call can explain crashes on the autopsy ("crashed because `DATABASE_URL` was missing after commit `abc123`").
 
-**Files**
-- New skeletons: `src/services/aiReview.js`, `frontend/components/preflight/AiReviewCard.js`.
-- Existing files to edit later: `scripts/preflight-cli.js` (call it when `AI_REVIEW=1`), `.env.example`, `frontend/components/preflight/PreflightReport.js`.
+**Notes from the build**
+- **New dependency:** `@anthropic-ai/sdk` (with 7 small transitive packages) was added to `package.json` and the lockfile, as you chose. It is only `require()`d when a review actually runs, so deploys that leave AI Review off never load it. `npm ci --dry-run` passes with the new lockfile.
+- **What is sent:** the unified diff of the files changed since the last successful deployment's commit (found from the deployment records); on a first deploy, the tracked source files. Capped at 30 files, 8 KB per file and 30 KB in total (`AI_REVIEW_MAX_BYTES`), code files first. Secret-looking text is masked first; `.env*`, keys, lockfiles, minified files, source maps, SVG and binaries are never sent. Nothing is sent when the Guard found a blocking issue, and a redeploy of the commit that is already live sends nothing.
+- **Model and request:** default `claude-opus-5-5` (`AI_REVIEW_MODEL`), effort `medium`, structured output (`output_config.format` with a JSON schema), no tools, no thinking or sampling parameters (not accepted by this model). The server-side refusal **fallback** is on by default, as Anthropic recommends for this model (`AI_REVIEW_FALLBACKS=0` turns it off); if the API rejects the fallback beta (HTTP 400) the request is retried once without it. A review is bounded by `AI_REVIEW_TIMEOUT_SECONDS` (60) with one retry.
+- **Untrusted input and output:** repository text sits inside `<file>` tags (a file cannot close the tag), the system prompt says never to follow instructions found there, and the model has no tools. The answer is validated: severities coerced, text trimmed to 600 characters and stripped of control characters, at most 15 findings sorted by severity, and **findings about files that were not sent are dropped**. The UI must still render everything as plain text.
+- **Result:** `report.ai_review = { status: 'ok'|'skipped'|'unavailable', reason?, model, commit, summary, findings: [{ severity, file, line, issue, fix }], files_reviewed, files_omitted, truncated, dropped_findings, cached, usage }`. Cached in `repos/<app>/ai_review/<commit>.json` per commit and model; only successful reviews are cached. It never changes `blocking`, `warnings` or `passed`, and any error is reported as `unavailable` without details.
+- **Cost (an estimate, not measured):** a full-size review is roughly 8-10K input tokens plus the model's output, so on the order of a few cents to 15 cents per new commit on Claude Opus 5.5. A smaller model (`AI_REVIEW_MODEL`) is cheaper.
+- **Not verified:** I have no API key here, so the real Claude API was never called. The request is built by the real SDK and checked against a local fake of the API (path, auth, version, beta header, body), and follows Anthropic's documented format, but the first live review should be tried on a throwaway app.
+- AI Review runs in the pipeline only. The dry-run route (`POST /apps/:repo/preflight`) does not call it (the app has a 10 s request timeout); read the result from the deployment's report.
+
+**Files (done)**
+- `src/services/aiReview.js`, `scripts/preflight-cli.js`, `scripts/preflight.sh` (exports the app folder and deployment id), `.env.example`, `package.json` and `package-lock.json`.
+- Tests: `aiReview.test.js` (real git repositories and a fake client), `ai_review_stage.test.js` (through `preflight.sh` with the **real SDK** against a local fake API).
+- Still for Anand: `frontend/components/preflight/AiReviewCard.js`, rendering `report.ai_review` as plain text with an "AI-generated, please verify" note.
 
 ---
 

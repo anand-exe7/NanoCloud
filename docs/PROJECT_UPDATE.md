@@ -75,13 +75,13 @@ Together they tell one story: **Sentinel checks before deploy, proves recovery, 
 
 | # | Add-on | Owner | Status |
 |---|---|---|---|
-| 1 | Dependency CVE Gate | Vinoth | scanner and tests written on `feat/addon-cve-gate` (WIP); wiring pending |
-| 2 | Quarantine | Vinoth + Anand | skeleton only |
+| 1 | Dependency CVE Gate | Vinoth | built and tested (`GUARD_CVE=1`, off by default) |
+| 2 | Quarantine | Vinoth + Anand | backend built and tested; Anand's button pending |
 | 3 | Tamper-evident audit log | Anand | skeleton only |
 | 4 | Failure Playbooks | Mirudull | skeleton only |
-| 5 | Env Drift Check | Vinoth | skeleton only |
-| 6 | Chaos Drill | Vinoth + Anand | skeleton only (needs Mirudull's crash detection) |
-| 7 | AI Review | Vinoth + Anand | skeleton only |
+| 5 | Env Drift Check | Vinoth | built and tested (`GUARD_ENV_DRIFT=1`, off by default) |
+| 6 | Chaos Drill | Vinoth + Anand | backend built and tested (`CHAOS_DRILL=1`); Anand's button pending |
+| 7 | AI Review | Vinoth + Anand | backend built and tested (`AI_REVIEW=1`; not run against the live Claude API); Anand's card pending |
 
 Add-on effort is about 19 person-hours on top of the core; the 16-hour plan only carries part of it.
 

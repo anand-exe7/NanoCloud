@@ -19,6 +19,7 @@
     "prod:status": "pm2 status"
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "^1.17.0",
     "bcrypt": "^6.0.0",
     "better-sqlite3": "^12.10.0",
     "cookie-parser": "^1.4.7",

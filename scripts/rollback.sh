@@ -12,6 +12,13 @@ ENV_FILE="${6:-}"
 validate_args "REPO_NAME" "$REPO_NAME" "DEPLOYMENT_ID" "$DEPLOYMENT_ID" "HEALTH_URL" "$HEALTH_URL" "HOST_PORT" "$HOST_PORT" "CONTAINER_PORT" "$CONTAINER_PORT"
 
 log_info "Starting rollback for $REPO_NAME"
+
+if [ -f "$REPOS_DIR/$REPO_NAME/quarantined.txt" ]; then
+    log_error "App is quarantined — release it before rolling back"
+    update_state "FAILED" "App is quarantined; release it before rolling back"
+    exit 1
+fi
+
 update_state "ROLLBACK_STARTED"
 
 REPO_DIR="$REPOS_DIR/$REPO_NAME"

@@ -19,6 +19,7 @@ const deploymentService = require('../services/deploymentService');
 const pipelineService = require('../services/pipelineService');
 const safeRollout = require('../services/safeRollout');
 const { runPreflight } = require('../services/preflightGuard');
+const { scanDependencies, mergeIntoReport } = require('../services/dependencyScanner');
 const { createDeployment } = require('../models/deployment');
 const logger = require('../services/loggerService');
 
@@ -141,7 +142,7 @@ router.get('/apps/:repoName/preflight/:deploymentId', authMiddleware, apiRateLim
   }
 });
 
-router.post('/apps/:repoName/preflight', authMiddleware, apiRateLimiter, (req, res) => {
+router.post('/apps/:repoName/preflight', authMiddleware, apiRateLimiter, async (req, res) => {
   const { repoName } = req.params;
   if (!validateRepoName(repoName)) return res.status(400).json({ message: 'Invalid repository name' });
   if (!requireAppOwnership(repoName, req.user.id)) return res.status(404).json({ message: 'App not found' });
@@ -149,9 +150,18 @@ router.post('/apps/:repoName/preflight', authMiddleware, apiRateLimiter, (req, r
   const sourceDir = path.join(config.REPOS_BASE_PATH, repoName, 'source');
   if (!fs.existsSync(sourceDir)) return res.status(404).json({ message: 'No source checked out yet; deploy the app first' });
   try {
-    res.json(runPreflight(sourceDir));
+    const report = runPreflight(sourceDir);
+    // Add-on 1, Dependency CVE Gate. The app-wide request timeout is 10 s, so use a shorter budget.
+    if (process.env.GUARD_CVE === '1') mergeIntoReport(report, await scanDependencies(sourceDir, { budgetMs: 7000, timeoutMs: 3500 }));
+    // Add-on 5, Env Drift Check (advisory). Variable NAMES come straight from the DB; nothing is decrypted.
+    if (process.env.GUARD_ENV_DRIFT === '1') {
+      const envDrift = require('../services/envDriftScanner');
+      const names = require('../db').getDb().prepare('SELECT key FROM app_env_vars WHERE repo_name = ?').all(repoName).map((r) => r.key);
+      envDrift.mergeIntoReport(report, envDrift.scanEnvDrift(sourceDir, names));
+    }
+    if (!res.headersSent) res.json(report);
   } catch (err) {
-    res.status(500).json({ message: 'Pre-flight scan failed' });
+    if (!res.headersSent) res.status(500).json({ message: 'Pre-flight scan failed' });
   }
 });
 
