@@ -55,6 +55,38 @@ function runMigrations() {
     }
     db.prepare('INSERT INTO _schema_version (version) VALUES (3)').run();
   }
+
+  if (version < 4) {
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS autopsies (
+        id TEXT PRIMARY KEY,
+        deployment_id TEXT,
+        repo_name TEXT NOT NULL,
+        detected_at TEXT NOT NULL,
+        reason TEXT NOT NULL,
+        exit_code INTEGER,
+        oom_killed INTEGER NOT NULL DEFAULT 0,
+        drill INTEGER NOT NULL DEFAULT 0,
+        log_tail TEXT NOT NULL DEFAULT '[]',
+        metrics TEXT NOT NULL DEFAULT '{}',
+        commit_info TEXT NOT NULL DEFAULT '{}',
+        rolled_back_to TEXT,
+        rollback_status TEXT NOT NULL DEFAULT 'none',
+        alert_sent INTEGER NOT NULL DEFAULT 0,
+        suggestions TEXT NOT NULL DEFAULT '[]'
+      );
+      CREATE INDEX IF NOT EXISTS idx_autopsies_repo ON autopsies(repo_name, detected_at);
+    `);
+    db.prepare('INSERT INTO _schema_version (version) VALUES (4)').run();
+  }
+
+  if (version < 5) {
+    const hasAiRootCause = db.prepare("SELECT COUNT(*) as c FROM pragma_table_info('autopsies') WHERE name = 'ai_root_cause'").get().c > 0;
+    if (!hasAiRootCause) {
+      db.exec('ALTER TABLE autopsies ADD COLUMN ai_root_cause TEXT');
+    }
+    db.prepare('INSERT INTO _schema_version (version) VALUES (5)').run();
+  }
 }
 
 function initSchema() {
@@ -219,6 +251,27 @@ function initSchema() {
     CREATE INDEX IF NOT EXISTS idx_audit_log_created ON audit_log(created_at);
     CREATE INDEX IF NOT EXISTS idx_team_members_team ON team_members(team_id);
     CREATE INDEX IF NOT EXISTS idx_team_members_user ON team_members(user_id);
+
+    CREATE TABLE IF NOT EXISTS autopsies (
+      id TEXT PRIMARY KEY,
+      deployment_id TEXT,
+      repo_name TEXT NOT NULL,
+      detected_at TEXT NOT NULL,
+      reason TEXT NOT NULL,
+      exit_code INTEGER,
+      oom_killed INTEGER NOT NULL DEFAULT 0,
+      drill INTEGER NOT NULL DEFAULT 0,
+      log_tail TEXT NOT NULL DEFAULT '[]',
+      metrics TEXT NOT NULL DEFAULT '{}',
+      commit_info TEXT NOT NULL DEFAULT '{}',
+      rolled_back_to TEXT,
+      rollback_status TEXT NOT NULL DEFAULT 'none',
+      alert_sent INTEGER NOT NULL DEFAULT 0,
+      suggestions TEXT NOT NULL DEFAULT '[]',
+      ai_root_cause TEXT
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_autopsies_repo ON autopsies(repo_name, detected_at);
   `);
 }
 

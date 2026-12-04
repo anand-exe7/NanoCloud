@@ -26,11 +26,13 @@ function readTrimmed(file) {
 /** Set of "repo:tag" images present in the local Docker, or null if Docker cannot be queried. */
 function listLocalImages(repoName) {
   try {
-    const out = execFileSync('docker', ['images', '--format', '{{.Repository}}:{{.Tag}}', String(repoName).toLowerCase()], {
+    // spawnSync is read from the module at call time (not destructured at load) so tests can fake docker
+    const r = require('child_process').spawnSync('docker', ['images', '--format', '{{.Repository}}:{{.Tag}}', String(repoName).toLowerCase()], {
       timeout: 5000,
       stdio: ['ignore', 'pipe', 'ignore'],
-    }).toString();
-    return new Set(out.split('\n').map((l) => l.trim()).filter(Boolean));
+    });
+    if (!r || r.error || r.status !== 0) return null;
+    return new Set(String(r.stdout).split('\n').map((l) => l.trim()).filter(Boolean));
   } catch {
     return null;
   }

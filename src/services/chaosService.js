@@ -125,6 +125,12 @@ async function watch(repoName, drill, container, healthUrl, startedAtOfContainer
   const { pollMs, recoveryTimeoutMs } = settings();
   const killedMs = new Date(drill.killed_at).getTime();
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  // The Flight Recorder may link its autopsy to this drill while we watch; never overwrite that link.
+  const persist = () => {
+    const current = readDrill(repoName, drill.drill_id);
+    if (current && current.autopsy_id) drill.autopsy_id = current.autopsy_id;
+    writeDrill(repoName, drill);
+  };
   const finish = (status, extra = {}) => {
     drill.status = status;
     Object.assign(drill, extra);
@@ -134,7 +140,7 @@ async function watch(repoName, drill, container, healthUrl, startedAtOfContainer
     drill.detection_seconds = secondsBetween(drill.killed_at, drill.detected_at);
     drill.recovery_seconds = secondsBetween(drill.killed_at, drill.recovered_at);
     drill.finished_at = isoNow();
-    writeDrill(repoName, drill);
+    persist();
   };
 
   try {
@@ -144,7 +150,7 @@ async function watch(repoName, drill, container, healthUrl, startedAtOfContainer
       if (drill.status === 'killed' && !healthy) {
         drill.status = 'down';
         drill.detected_at = isoNow();
-        writeDrill(repoName, drill);
+        persist();
       } else if (healthy && (drill.status === 'down' || (drill.status === 'killed' && restartedSince(container, startedAtOfContainer)))) {
         if (!drill.detected_at) drill.detected_at = isoNow(); // came back before the first failed probe
         return finish('recovered', { recovered_at: isoNow() });
@@ -245,9 +251,17 @@ function getDrill(repoName, drillId) {
   return d;
 }
 
+/** Called by the Flight Recorder: remember which autopsy recorded this drill's crash. Returns true when linked. */
+function linkAutopsy(repoName, drillId, autopsyId) {
+  const d = readDrill(repoName, drillId);
+  if (!d || !/^aut_[A-Za-z0-9]+$/.test(String(autopsyId))) return false;
+  if (!d.autopsy_id) { d.autopsy_id = autopsyId; writeDrill(repoName, d); }
+  return true;
+}
+
 /** Wait for a drill's watcher to finish (used by tests and graceful shutdown). */
 function waitForDrill(drillId) {
   return watchers.get(drillId) || Promise.resolve();
 }
 
-module.exports = { ChaosError, canRunDrill, runDrill, getDrill, activeDrill, waitForDrill };
+module.exports = { ChaosError, canRunDrill, runDrill, getDrill, activeDrill, linkAutopsy, waitForDrill };

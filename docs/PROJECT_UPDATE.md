@@ -78,7 +78,7 @@ Together they tell one story: **Sentinel checks before deploy, proves recovery, 
 | 1 | Dependency CVE Gate | Vinoth | built and tested (`GUARD_CVE=1`, off by default) |
 | 2 | Quarantine | Vinoth + Anand | backend built and tested; Anand's button pending |
 | 3 | Tamper-evident audit log | Anand | skeleton only |
-| 4 | Failure Playbooks | Mirudull | skeleton only |
+| 4 | Failure Playbooks | Mirudull | built and tested (Mirudull's branch, merged); Anand's suggestions UI pending |
 | 5 | Env Drift Check | Vinoth | built and tested (`GUARD_ENV_DRIFT=1`, off by default) |
 | 6 | Chaos Drill | Vinoth + Anand | backend built and tested (`CHAOS_DRILL=1`); Anand's button pending |
 | 7 | AI Review | Vinoth + Anand | backend built and tested (`AI_REVIEW=1`; not run against the live Claude API); Anand's card pending |

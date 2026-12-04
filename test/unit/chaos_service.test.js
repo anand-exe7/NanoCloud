@@ -106,6 +106,17 @@ t('happy path: killed -> down -> recovered, with a measured timeline and an audi
   assert.ok(!calls().some((c) => c.startsWith('start')), 'a recovered app is not touched by Sentinel');
   assert.deepStrictEqual(getDb().prepare("SELECT action, username FROM audit_log WHERE resource_id = 'myapp'").all(), [{ action: 'app.chaos_drill', username: 'vinoth' }]);
 });
+t('an autopsy linked by the Flight Recorder while the drill is running survives the watcher\'s own writes', async () => {
+  reset();
+  const { drill_id } = chaosService.runDrill('myapp', user);
+  await sleep(200); // the watcher has already written status "down"
+  assert.strictEqual(chaosService.linkAutopsy('myapp', drill_id, 'aut_flight123'), true);
+  await sleep(150); // ... and writes again on the next transition
+  platform('up');
+  await chaosService.waitForDrill(drill_id);
+  const d = chaosService.getDrill('myapp', drill_id);
+  assert.deepStrictEqual([d.status, d.autopsy_id], ['recovered', 'aut_flight123'], JSON.stringify(d));
+});
 t('recovery by rollback is reported: the app comes back on a different image', async () => {
   reset();
   const { drill_id } = chaosService.runDrill('myapp', user);
