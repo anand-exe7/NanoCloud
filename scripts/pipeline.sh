@@ -138,6 +138,12 @@ else
         log_error "Safe Rollout rejected the new version — the previous version is still running (no rollback needed)"
         exit 1
     fi
+    if [ "$DEPLOY_EXIT" -eq 21 ]; then
+        # Canary: the new version runs next to the stable one and Sentinel promotes or aborts it. The stable
+        # version, its nginx config and its domain are unchanged, so the remaining stages must not run.
+        log_info "Canary rollout started — Sentinel takes it from here (see the app's Deploy strategy tab)"
+        exit 0
+    fi
     if [ "$DEPLOY_EXIT" -ne 0 ]; then
         log_error "Deploy failed"
         update_state "FAILED_AT_DEPLOY"

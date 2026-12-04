@@ -22,14 +22,89 @@ PREVIOUS_IMAGE_FILE="$REPO_DIR/previous_image.txt"
 HOST_PORT_FILE="$REPO_DIR/host_port.txt"
 CONTAINER_PORT_FILE="$REPO_DIR/container_port.txt"
 
-if [ ! -f "$BUILD_FILE" ]; then
+# PROMOTE_IMAGE is set only when Sentinel promotes a canary: deploy exactly the image the canary proved healthy.
+if [ -z "${PROMOTE_IMAGE:-}" ] && [ ! -f "$BUILD_FILE" ]; then
     log_error "Build file not found: $BUILD_FILE"
     update_state "FAILED_AT_DEPLOY"
     exit 1
 fi
 
-IMAGE_TAG=$(cat "$BUILD_FILE")
+IMAGE_TAG="${PROMOTE_IMAGE:-$(cat "$BUILD_FILE")}"
 log_info "Current image tag: $IMAGE_TAG"
+
+# --- Canary (strategy "canary", default off) --------------------------------------------------------------
+# Instead of replacing the running version, start the new image NEXT TO it as <app>-canary and hand over to
+# Sentinel (POST /apps/<app>/canary/begin). Sentinel then sends it a growing share of traffic through nginx and
+# promotes it or aborts. Needs a running stable container and an nginx config with the Sentinel upstream block.
+# If anything is missing we fall through to the normal deploy below (fail open: a deploy is never lost).
+# Exit codes: 21 = canary started (the pipeline stops here), 20 = the canary was not healthy (stable untouched).
+DEPLOY_STRATEGY="standard"
+if [ -f "$REPO_DIR/strategy.txt" ]; then DEPLOY_STRATEGY=$(tr -d '[:space:]' < "$REPO_DIR/strategy.txt"); fi
+if [ "$DEPLOY_STRATEGY" = "canary" ] && [ "${CANARY_PROMOTE:-0}" != "1" ] && [ -f "$ACTIVE_CONTAINER_FILE" ]; then
+    LIVE_CONTAINER=$(cat "$ACTIVE_CONTAINER_FILE")
+    LIVE_RUNNING=$(docker inspect -f '{{.State.Running}}' "$LIVE_CONTAINER" 2>/dev/null || echo "false")
+    NGINX_CONF=$(cat "$REPO_DIR/nginx_conf.txt" 2>/dev/null || echo "")
+    if [ "$LIVE_RUNNING" != "true" ]; then
+        log_warn "Canary: the stable version is not running — deploying normally"
+    elif [ -z "$NGINX_CONF" ] || ! grep -q "sentinel-upstream-begin" "$NGINX_CONF" 2>/dev/null; then
+        log_warn "Canary: this app has no nginx config with a traffic split yet — deploying normally"
+    else
+        CANARY_NAME="${REPO_NAME}-canary"
+        CANARY_PORT=$(find_free_port || true)
+        if [ -z "$CANARY_PORT" ]; then
+            log_warn "Canary: no free port — deploying normally"
+        else
+            docker rm -f "$CANARY_NAME" >/dev/null 2>&1 || true   # leftover of an earlier canary
+            log_info "Canary: starting $CANARY_NAME on port $CANARY_PORT"
+            build_run_opts "$CANARY_NAME" "$CANARY_PORT" "$CONTAINER_PORT" "$ENV_FILE"
+            CANARY_OK=1
+            docker run "${RUN_OPTS[@]}" "$IMAGE_TAG" >/dev/null || CANARY_OK=0
+            if [ "$CANARY_OK" = "1" ]; then
+                ./verify.sh "$REPO_NAME" "$DEPLOYMENT_ID" "http://localhost:$CANARY_PORT$HEALTH_PATH" || CANARY_OK=0
+            fi
+            if [ "$CANARY_OK" != "1" ]; then
+                docker rm -f "$CANARY_NAME" >/dev/null 2>&1 || true
+                log_error "Canary: the new version failed its health checks — the running version was NOT touched"
+                update_state "FAILED_AT_VERIFY" "New version failed health checks before the canary started; previous version is still running"
+                exit 20
+            fi
+            CANARY_BODY=$(REPO_NAME="$REPO_NAME" DEPLOYMENT_ID="$DEPLOYMENT_ID" IMAGE_TAG="$IMAGE_TAG" CANARY_PORT="$CANARY_PORT" \
+                CANARY_NAME="$CANARY_NAME" HOST_PORT="$HOST_PORT" CONTAINER_PORT="$CONTAINER_PORT" HEALTH_PATH="$HEALTH_PATH" python3 -c "
+import os,json,sys
+sys.stdout.write(json.dumps({
+    'deployment_id': os.environ['DEPLOYMENT_ID'],
+    'image': os.environ['IMAGE_TAG'],
+    'canary_port': int(os.environ['CANARY_PORT']),
+    'canary_container': os.environ['CANARY_NAME'],
+    'stable_port': int(os.environ['HOST_PORT']),
+    'container_port': int(os.environ['CONTAINER_PORT']),
+    'health_path': os.environ['HEALTH_PATH']
+}))
+" 2>/dev/null || echo "")
+            CANARY_HTTP="000"
+            if [ -n "$CANARY_BODY" ]; then
+                CANARY_HTTP=$(curl -s -o /dev/null -w "%{http_code}" -X POST "$BACKEND_URL/apps/$REPO_NAME/canary/begin" \
+                    -H "Content-Type: application/json" -H "x-api-key: $SENTINEL_API_KEY" -d "$CANARY_BODY" 2>/dev/null || echo "000")
+            fi
+            if [ "$CANARY_HTTP" = "201" ]; then
+                update_state "CANARY"
+                log_info "Canary started: Sentinel now widens it step by step and promotes or aborts it"
+                exit 21
+            fi
+            log_warn "Canary could not be started (HTTP $CANARY_HTTP) — deploying normally"
+            docker rm -f "$CANARY_NAME" >/dev/null 2>&1 || true
+        fi
+    fi
+fi
+
+# A standard deploy replaces the stable version, so an unfinished canary of an older build must end first.
+if [ "${CANARY_PROMOTE:-0}" != "1" ] && grep -q '"status": "running"' "$REPO_DIR/canary/state.json" 2>/dev/null; then
+    log_warn "A canary rollout is still running: aborting it before this deployment replaces the stable version"
+    curl -s -o /dev/null -X POST "$BACKEND_URL/apps/$REPO_NAME/canary/abort" \
+        -H "Content-Type: application/json" -H "x-api-key: $SENTINEL_API_KEY" \
+        -d '{"reason":"Replaced by a standard deployment"}' 2>/dev/null || true
+fi
+# ----------------------------------------------------------------------------------------------------------
 
 # --- Safe Rollout (SAFE_ROLLOUT=1, default off) ---------------------------------------------
 # Start the new image on a spare port and prove it is healthy BEFORE it replaces the running

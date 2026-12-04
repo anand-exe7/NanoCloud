@@ -144,6 +144,14 @@ const TABLE = [
   ['GET', '/apps/:repoName/db-check', app('app.admin')],
   ['PATCH', '/deployments/:deploymentId/state', { perm: 'app.admin', app: repoOfDeployment('deploymentId') }], // pipeline key only (checked in the route)
 
+  // ---- canary deployment ------------------------------------------------------------------------------------------
+  ['GET', '/apps/:repoName/strategy', app('app.view')],
+  ['PUT', '/apps/:repoName/strategy', app('app.manage')],
+  ['GET', '/apps/:repoName/canary', app('app.view')],
+  ['POST', '/apps/:repoName/canary/promote', app('app.deploy')],
+  ['POST', '/apps/:repoName/canary/abort', app('app.deploy')],
+  ['POST', '/apps/:repoName/canary/begin', app('app.admin')],   // pipeline key only (checked in the route)
+
   // ---- who can reach an app ---------------------------------------------------------------------------------------
   ['GET', '/apps/:repoName/access', org('members.manage')],
   ['PUT', '/apps/:repoName/access', org('members.manage')],

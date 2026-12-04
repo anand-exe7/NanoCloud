@@ -10,11 +10,12 @@ import AlertSettings from '../../../components/alerts/AlertSettings'
 import QuarantineButton from '../../../components/security/QuarantineButton'
 import ChaosDrillButton from '../../../components/chaos/ChaosDrillButton'
 import AppAccess from '../../../components/access/AppAccess'
+import CanaryPanel from '../../../components/deploy/CanaryPanel'
 import api from '../../../lib/api'
 import { useGuard, useAuth } from '../../../lib/AuthContext'
 import { formatDate, timeAgo } from '../../../lib/utils'
 
-const TAB_IDS = ['overview', 'deployments', 'versions', 'logs', 'autopsies', 'preflight', 'alerts', 'security', 'access', 'env', 'domains', 'settings']
+const TAB_IDS = ['overview', 'deployments', 'strategy', 'versions', 'logs', 'autopsies', 'preflight', 'alerts', 'security', 'access', 'env', 'domains', 'settings']
 
 // Crash history of the app, newest first. Each row opens the autopsy page.
 function AutopsyList({ repoName }) {
@@ -109,6 +110,7 @@ export default function AppDetailPage() {
   const tabs = [
     { id: 'overview', label: 'Overview' },
     { id: 'deployments', label: 'Deployments' },
+    { id: 'strategy', label: 'Deploy strategy' },
     { id: 'versions', label: 'Versions' },
     { id: 'logs', label: 'Live logs' },
     { id: 'autopsies', label: 'Autopsies' },
@@ -189,6 +191,7 @@ export default function AppDetailPage() {
         </Card>
       )}
 
+      {tab === 'strategy' && <CanaryPanel repoName={decodedName} />}
       {tab === 'versions' && <VersionList repoName={decodedName} />}
       {tab === 'logs' && <LogsTab repoName={decodedName} />}
       {tab === 'autopsies' && <AutopsyList repoName={decodedName} />}
