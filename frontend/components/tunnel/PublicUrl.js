@@ -20,6 +20,7 @@ export default function PublicUrl({ repoName }) {
   const [hours, setHours] = useState(24)
   const [token, setToken] = useState('')
   const [publicUrl, setPublicUrl] = useState('')
+  const [editingUrl, setEditingUrl] = useState(false)
   const [showGuide, setShowGuide] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -47,7 +48,19 @@ export default function PublicUrl({ repoName }) {
       const next = await api.setTunnel(repoName, payload)
       setS(next)
       setToken('') // never keep raw token in component state after saving
+      setEditingUrl(false)
     } catch (e) { setError(e.message); load() } finally { setBusy(false) }
+  }
+
+  const savePublicUrl = async (e) => {
+    e.preventDefault()
+    if (!publicUrl.trim()) return
+    setBusy(true); setError('')
+    try {
+      const next = await api.setTunnel(repoName, { update_url: true, public_url: publicUrl.trim() })
+      setS(next)
+      setEditingUrl(false)
+    } catch (err) { setError(err.message) } finally { setBusy(false) }
   }
 
   const stopTunnel = async (clearToken = false) => {
@@ -55,6 +68,7 @@ export default function PublicUrl({ repoName }) {
     try {
       const next = await api.setTunnel(repoName, { enabled: false, clear_token: clearToken })
       setS(next)
+      setEditingUrl(false)
       if (clearToken) { setToken(''); setPublicUrl(''); setMode('quick') }
     } catch (e) { setError(e.message); load() } finally { setBusy(false) }
   }
@@ -70,9 +84,10 @@ export default function PublicUrl({ repoName }) {
   const on = s.status === 'running'
   const isNamedRunning = on && s.mode === 'named'
   const serviceHint = s.local_service_url || 'http://127.0.0.1:4000'
+  const needsHostnameStep = isNamedRunning && !s.url
 
   return (
-    <Card title="Public URL" actions={<Badge variant={variant}>{isNamedRunning ? 'Custom Domain' : label}</Badge>}>
+    <Card title="Public URL" actions={<Badge variant={variant}>{isNamedRunning ? (s.url ? 'Custom Domain' : 'Token Verified') : label}</Badge>}>
       <div style={{ display: 'grid', gap: 'var(--space-3)' }}>
         <p className="text-sm" style={{ margin: 0 }}>
           Share this app on the internet through a <strong>Cloudflare Tunnel</strong> — works behind home/office NAT with no open firewall ports and automatic HTTPS.
@@ -87,17 +102,42 @@ export default function PublicUrl({ repoName }) {
           </div>
         ) : on ? (
           <div style={{ display: 'grid', gap: 'var(--space-2)' }}>
-            {s.url ? (
+            {s.url && !editingUrl ? (
               <div style={{ display: 'flex', gap: 'var(--space-2)', flexWrap: 'wrap' }}>
                 <input className="form-input text-mono" readOnly value={s.url} onFocus={e => e.target.select()} style={{ flex: '1 1 280px' }} aria-label="Public URL" />
                 <button className="btn btn-outline" onClick={copy}>{copied ? 'Copied' : 'Copy link'}</button>
                 <a className="btn btn-outline" href={s.url} target="_blank" rel="noopener noreferrer">Open</a>
+                {isNamedRunning && canSwitch && (
+                  <button className="btn btn-ghost btn-sm" onClick={() => { setPublicUrl(s.url || ''); setEditingUrl(true) }}>Edit URL</button>
+                )}
               </div>
+            ) : isNamedRunning && canSwitch ? (
+              <form onSubmit={savePublicUrl} style={{ display: 'grid', gap: 'var(--space-2)' }}>
+                <p className="text-xs" style={{ margin: 0, color: 'var(--green, #22c55e)' }}>
+                  ✓ Connector verified &amp; live with Cloudflare! Now click <strong>Next</strong> in Cloudflare Zero Trust, add a <strong>Public Hostname</strong> pointing to <code>{serviceHint}</code>, then save your URL here:
+                </p>
+                <div style={{ display: 'flex', gap: 'var(--space-2)', flexWrap: 'wrap' }}>
+                  <input
+                    type="text"
+                    className="form-input text-mono"
+                    placeholder={`https://${repoName}.yourdomain.com`}
+                    value={publicUrl}
+                    onChange={e => setPublicUrl(e.target.value)}
+                    style={{ flex: '1 1 260px' }}
+                  />
+                  <button type="submit" className="btn btn-primary btn-sm" disabled={busy || !publicUrl.trim()}>
+                    {busy ? 'Saving…' : 'Save URL'}
+                  </button>
+                  {s.url && (
+                    <button type="button" className="btn btn-ghost btn-sm" onClick={() => setEditingUrl(false)}>Cancel</button>
+                  )}
+                </div>
+              </form>
             ) : (
-              <p className="text-sm" style={{ margin: 0 }}>Named Cloudflare tunnel connected. Traffic routes via the Public Hostname configured in your Cloudflare Zero Trust dashboard.</p>
+              <p className="text-sm" style={{ margin: 0 }}>Named Cloudflare tunnel connected.</p>
             )}
             <span className="text-xs text-muted">
-              Public since {formatDate(s.started_at)}
+              Connected since {formatDate(s.started_at)}
               {s.mode === 'named'
                 ? ' · permanent named tunnel (stays on across restarts until switched off)'
                 : ` · switches itself off ${formatDate(s.expires_at)}${s.via === 'nginx' ? ' · goes through nginx, so canary and blue-green weights apply' : ' · goes straight to the app’s port'}`}
@@ -148,29 +188,29 @@ export default function PublicUrl({ repoName }) {
               ) : (
                 <div style={{ display: 'grid', gap: 'var(--space-2)' }}>
                   <div className="form-group" style={{ margin: 0 }}>
-                    <label className="form-label">Cloudflare Tunnel Token {s.has_token && <span className="text-xs text-muted">(encrypted token already saved)</span>}</label>
+                    <label className="form-label">Step 1 — Cloudflare Tunnel Token {s.has_token && <span className="text-xs text-muted">(encrypted token already saved)</span>}</label>
                     <input
                       type="password"
                       className="form-input text-mono"
-                      placeholder={s.has_token ? 'Leave blank to reuse saved encrypted token, or paste a new one' : 'eyJhIjoi...'}
+                      placeholder={s.has_token ? 'Leave blank to reuse saved encrypted token, or paste a new one' : 'Paste eyJhIjoi... token from Cloudflare'}
                       value={token}
                       onChange={e => setToken(e.target.value)}
                       autoComplete="off"
                     />
                   </div>
                   <div className="form-group" style={{ margin: 0 }}>
-                    <label className="form-label">Public URL (the hostname you mapped in Cloudflare)</label>
+                    <label className="form-label">Step 2 — Public URL <span className="text-xs text-muted">(optional now — you can save this after verifying the token)</span></label>
                     <input
                       type="text"
                       className="form-input text-mono"
-                      placeholder="https://myapp.yourdomain.com"
+                      placeholder={`https://${repoName}.yourdomain.com`}
                       value={publicUrl}
                       onChange={e => setPublicUrl(e.target.value)}
                     />
                   </div>
                   <div style={{ display: 'flex', gap: 'var(--space-2)', alignItems: 'center', flexWrap: 'wrap' }}>
                     <button className="btn btn-primary" onClick={startTunnel} disabled={busy || (!token.trim() && !s.has_token)}>
-                      {busy ? 'Connecting…' : 'Connect custom domain'}
+                      {busy ? 'Verifying & connecting…' : (publicUrl.trim() ? 'Verify & Connect' : 'Verify & Connect Token')}
                     </button>
                     {s.has_token && (
                       <button type="button" className="btn btn-ghost btn-sm" onClick={() => stopTunnel(true)} disabled={busy}>Forget saved token</button>
@@ -185,22 +225,22 @@ export default function PublicUrl({ repoName }) {
           )
         ) : <p className="text-xs text-muted" style={{ margin: 0 }}>Only people who can manage this app can switch the public URL.</p>)}
 
-        {(showGuide || (mode === 'named' && !on && !s.has_token)) && (
+        {(showGuide || needsHostnameStep || (mode === 'named' && !on && !s.has_token)) && (
           <div className="card" style={{ background: 'var(--bg-subtle, rgba(255,255,255,0.02))' }}>
             <div className="card-body text-xs" style={{ display: 'grid', gap: 8, lineHeight: 1.55 }}>
               <div>
                 <strong>Why use a Named Tunnel?</strong>
                 <div className="text-muted">
-                  Quick tunnels give a random <code>*.trycloudflare.com</code> link that changes every restart. A Named Tunnel gives you a <strong>permanent custom HTTPS domain</strong> (e.g. <code>app.yourdomain.com</code>) that survives restarts and works behind NAT/firewalls with <strong>zero open router ports</strong> — <code>cloudflared</code> opens an outbound encrypted link to Cloudflare&apos;s edge, and Sentinel encrypts your token at rest with your keyring.
+                  Quick tunnels give a random <code>*.trycloudflare.com</code> link that changes every restart. A Named Tunnel gives you a <strong>permanent custom HTTPS domain</strong> (e.g. <code>{repoName}.yourdomain.com</code>) that survives restarts and works behind NAT/firewalls with <strong>zero open router ports</strong> — <code>cloudflared</code> opens an outbound encrypted link to Cloudflare&apos;s edge, and Sentinel encrypts your token at rest with your keyring.
                 </div>
               </div>
               <div>
-                <strong>How to get your Tunnel Token (free Cloudflare account + domain):</strong>
+                <strong>How to connect your domain (exact order):</strong>
                 <ol style={{ margin: '4px 0 0 18px', padding: 0, display: 'grid', gap: 4 }}>
-                  <li>Add your domain to a free Cloudflare account, then open <strong>Cloudflare Zero Trust</strong> (<code>one.dash.cloudflare.com</code>).</li>
-                  <li>Go to <strong>Networks → Tunnels → Create a tunnel → Cloudflared</strong>, give it a name, and save.</li>
-                  <li>In the install command shown by Cloudflare, copy only the long token after <code>--token</code> (starts with <code>eyJ...</code>) and paste it above.</li>
-                  <li>Open the tunnel&apos;s <strong>Public Hostname</strong> tab, pick your subdomain (e.g. <code>{repoName}.yourdomain.com</code>), and set Service URL to <code>{serviceHint}</code>.</li>
+                  <li>Add your domain to a free Cloudflare account, then open <strong>Cloudflare Zero Trust</strong> (<code>one.dash.cloudflare.com</code>) → <strong>Networks → Tunnels → Create a tunnel → Cloudflared</strong>.</li>
+                  <li>Copy only the long token after <code>--token</code> / <code>install</code> (starts with <code>eyJ...</code>), paste it in <strong>Step 1</strong> above (leave Public URL blank), and click <strong>Verify &amp; Connect Token</strong> — Cloudflare will detect the connector and unlock its <strong>Next</strong> button.</li>
+                  <li>Click <strong>Next</strong> in Cloudflare → add a <strong>Public Hostname</strong> (e.g. <code>{repoName}.yourdomain.com</code>) pointing to Service URL <code>{serviceHint}</code> (Type: <code>HTTP</code>) → Save.</li>
+                  <li>Paste that <code>https://{repoName}.yourdomain.com</code> URL into Sentinel and click <strong>Save URL</strong> (no disconnect needed).</li>
                 </ol>
               </div>
             </div>

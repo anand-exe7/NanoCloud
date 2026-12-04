@@ -169,6 +169,12 @@ t('named tunnel: encrypts token at rest, passes via TUNNEL_TOKEN env, never retu
   assert.strictEqual(back.status, 200, JSON.stringify(back.body));
   assert.strictEqual(back.body.url, 'https://shop.example.com');
 
+  // Update Public URL live without restarting tunnel
+  const upd = await j(await call('POST', '/apps/shop/tunnel', { as: people.olivia, body: { update_url: true, public_url: 'app.example.com' } }));
+  assert.strictEqual(upd.status, 200, JSON.stringify(upd.body));
+  assert.strictEqual(upd.body.url, 'https://app.example.com');
+  assert.strictEqual(upd.body.status, 'running');
+
   // Stop + forget token
   const cleared = await j(await call('POST', '/apps/shop/tunnel', { as: people.olivia, body: { enabled: false, clear_token: true } }));
   assert.strictEqual(cleared.status, 200);

@@ -18,6 +18,11 @@ router.get('/apps/:repoName/tunnel', apiRateLimiter, async (req, res) => {
 
 router.post('/apps/:repoName/tunnel', apiRateLimiter, async (req, res) => {
   const body = req.body || {};
+  if (body.update_url) {
+    try { return res.json(await tunnelService.setPublicUrl(req.params.repoName, { public_url: body.public_url, user: req.user })); } catch (err) {
+      return res.status(STATUS[err.code] || 500).json({ message: err.message });
+    }
+  }
   if (typeof body.enabled !== 'boolean') return res.status(400).json({ message: 'enabled must be true or false' });
   try {
     const out = body.enabled

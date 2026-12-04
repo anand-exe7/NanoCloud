@@ -261,6 +261,20 @@ async function start(repo, { hours, mode = 'quick', token, public_url, user } = 
   return status(repo);
 }
 
+async function setPublicUrl(repo, { public_url, user } = {}) {
+  checkRepo(repo);
+  const existing = readState(repo);
+  if (!existing || existing.mode !== 'named') {
+    throw new TunnelError('INVALID', 'Connect a named tunnel first before saving a public URL');
+  }
+  const cleanUrl = normalizePublicUrl(public_url);
+  if (!cleanUrl) throw new TunnelError('INVALID', 'Enter a valid https:// hostname or URL');
+  const next = { ...existing, public_url: cleanUrl, url: existing.status === 'running' ? cleanUrl : existing.url };
+  saveState(repo, next);
+  audit(user, 'tunnel.url', repo, { mode: 'named', url: cleanUrl });
+  return status(repo);
+}
+
 async function stop(repo, { user, reason, clear_token = false } = {}) {
   checkRepo(repo);
   const existing = readState(repo);
@@ -329,4 +343,4 @@ async function startAll() {
 
 function stopAllForShutdown() { for (const repo of [...procs.keys()]) kill(repo); }
 
-module.exports = { TunnelError, start, stop, status, publicUrl, startAll, stopAllForShutdown, checkAvailable, NOTE, URL_RE };
+module.exports = { TunnelError, start, stop, setPublicUrl, status, publicUrl, startAll, stopAllForShutdown, checkAvailable, NOTE, URL_RE };
