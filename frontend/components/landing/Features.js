@@ -227,11 +227,11 @@ export function Guard() {
             code="§ 02"
             label="Pre-flight Guard"
             title={<>Bad code doesn&apos;t get off the ground.</>}
-            kicker="Before anything builds, Sentinel scans the commit for leaked keys and risky Dockerfiles. Real problems stop the deploy. Smaller ones are flagged. Secret values are blanked out of every log."
+            kicker="Before anything builds, Sentinel scans the commit for leaked keys, risky Dockerfiles, dependencies with known CVEs and variables the code needs but nobody set. Real problems stop the deploy. Smaller ones are flagged. Secret values are blanked out of every log."
           />
           <Reveal delay={0.15}>
             <ul className="mt-10 grid sm:grid-cols-2 gap-3">
-              {['API keys and tokens', 'Private keys and .env files', 'Root containers', 'curl | sh installs', 'Remote ADD', 'Privileged flags'].map((x) => (
+              {['API keys and tokens', 'Private keys and .env files', 'Root containers', 'curl | sh installs', 'Vulnerable packages (OSV)', 'Missing env variables'].map((x) => (
                 <li key={x} className="flex items-center gap-3 rounded-xl border-2 border-ink bg-card px-4 py-3 font-medium text-[15px]">
                   <span className="grid place-items-center w-6 h-6 rounded-full bg-ink text-paper"><Check className="w-3.5 h-3.5" strokeWidth={3} /></span>
                   {x}
@@ -446,11 +446,11 @@ export function Recorder() {
             code="§ 04"
             label="Flight Recorder"
             title={<>Every crash leaves a <span className="text-signal">black box.</span></>}
-            kicker="Other platforms show a red dot. Sentinel saves the story: why the app died, its last 200 log lines, memory and CPU before the crash, and the code change that caused it. Then it rolls back and sends your team the link."
+            kicker="Other platforms show a red dot. Sentinel saves the story: why the app died, its last 200 log lines, memory and CPU before the crash, and the code change that caused it. It names the likely cause, rolls back and sends your team the link."
           />
           <Reveal delay={0.15}>
             <ol className="mt-10 space-y-3">
-              {['Detect: exit code, OOM, restart loop, failed health', 'Record: autopsy saved with logs, metrics, diff', 'Recover: roll back to the last healthy version', 'Report: Slack / Discord alert with one-click rollback'].map((x, i) => (
+              {['Detect: exit code, OOM, restart loop, failed health', 'Record: autopsy saved with logs, metrics, diff', 'Diagnose: likely cause and fix from 6 failure playbooks', 'Recover: roll back to the last healthy version', 'Report: Slack / Discord alert with one-click rollback'].map((x, i) => (
                 <li key={x} className="flex items-center gap-4 text-[16px] text-paper/85">
                   <span className="grid place-items-center w-8 h-8 rounded-full border-2 border-paper/30 font-mono text-[12px] font-bold text-paper">{i + 1}</span>
                   {x}

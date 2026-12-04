@@ -13,7 +13,7 @@ const NAV = [
   { href: '#guard', label: 'Guard' },
   { href: '#rollout', label: 'Rollout' },
   { href: '#recorder', label: 'Recorder' },
-  { href: '#airspace', label: 'Airspace' },
+  { href: '#cli', label: 'CLI' },
   { href: '#checklist', label: 'Requirements' },
 ]
 
@@ -41,19 +41,19 @@ export function Nav() {
             <a
               key={n.href}
               href={n.href}
-              className="px-3.5 py-2 rounded-full text-[14px] font-medium text-paper/70 hover:bg-paper hover:text-ink transition-colors"
+              className="whitespace-nowrap px-3.5 py-2 rounded-full text-[14px] font-medium text-paper/70 hover:bg-paper hover:text-ink transition-colors"
             >
               {n.label}
             </a>
           ))}
         </nav>
         <div className="flex items-center gap-1">
-          <Link href="/login" className="hidden sm:inline-flex px-4 py-2 text-[14px] font-semibold text-paper/80 hover:text-signal transition-colors">
+          <Link href="/login" className="hidden sm:inline-flex whitespace-nowrap px-4 py-2 text-[14px] font-semibold text-paper/80 hover:text-signal transition-colors">
             Sign in
           </Link>
           <Link
             href="/login"
-            className="inline-flex items-center gap-1.5 rounded-full bg-signal text-white px-4 py-2.5 text-[14px] font-semibold hover:bg-paper hover:text-ink transition-colors"
+            className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-full bg-signal text-white px-4 py-2.5 text-[14px] font-semibold hover:bg-paper hover:text-ink transition-colors"
           >
             Start deploying <ArrowUpRight className="w-4 h-4" />
           </Link>

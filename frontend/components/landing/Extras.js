@@ -10,7 +10,7 @@ import {
   useReducedMotion,
   useInView,
 } from 'framer-motion'
-import { Users, KeyRound, ScrollText, Terminal, ShieldCheck, GitBranch, Globe, RotateCw } from 'lucide-react'
+import { Users, KeyRound, ScrollText, Terminal, ShieldCheck, GitBranch, Globe, RotateCw, Activity, FlaskConical, Radio } from 'lucide-react'
 import { SectionHead, Reveal, ease } from './kit'
 
 /* ------------------------------------------------------------------------------------------------
@@ -400,6 +400,56 @@ function TunnelDemo() {
   )
 }
 
+function MetricsDemo() {
+  const n = useTick(1600)
+  const rows = [['cpu', [18, 34, 27, 61, 22][n % 5]], ['memory', [52, 55, 58, 54, 57][n % 5]], ['disk', 41]]
+  return (
+    <div className="mt-6 grid gap-2.5 font-mono text-[11px]">
+      {rows.map(([label, v]) => (
+        <div key={label} className="grid grid-cols-[4rem_1fr_2.5rem] items-center gap-3">
+          <span className="text-paper/60">{label}</span>
+          <span className="h-2 rounded-full bg-paper/15 overflow-hidden">
+            <motion.span animate={{ width: `${v}%` }} transition={{ duration: 0.8, ease }} className={`block h-full rounded-full ${v > 60 ? 'bg-warn' : 'bg-go'}`} />
+          </span>
+          <span className="text-right text-paper/85">{v}%</span>
+        </div>
+      ))}
+      <div className="mt-1 text-paper/60">4 containers · 1 deploy running</div>
+    </div>
+  )
+}
+
+function DrillDemo() {
+  const n = useTick(1100)
+  const steps = ['kill api container', 'crash detected', 'rolled back', 'healthy again']
+  const at = n % (steps.length + 2)
+  return (
+    <div className="mt-6 grid gap-1.5 font-mono text-[11px]">
+      {steps.map((st, i) => (
+        <div key={st} className={`flex items-center gap-2 ${i < at ? 'text-ink' : 'text-mute'}`}>
+          <span className={`grid place-items-center w-4 h-4 rounded-full border-2 ${i < at ? 'border-go bg-go' : 'border-line'}`} />
+          {st}
+        </div>
+      ))}
+      <div className="mt-1 text-ink-2">recovered in <span className="font-bold text-ink">{at >= steps.length ? '4.1s' : '…'}</span></div>
+    </div>
+  )
+}
+
+function StatusDemo() {
+  const n = useTick(2400)
+  const bars = Array.from({ length: 24 }, (_, i) => (i === 17 && n % 2 ? 'bg-warn' : 'bg-go'))
+  return (
+    <div className="mt-6 grid gap-2">
+      <div className="flex items-center gap-2 font-mono text-xs"><span className="w-2.5 h-2.5 rounded-full bg-go" /> storefront · all systems up</div>
+      <div className="flex gap-[3px]">
+        {bars.map((c, i) => <span key={i} className={`h-7 flex-1 rounded-sm ${c}`} />)}
+      </div>
+      <div className="flex justify-between font-mono text-[10px] text-mute"><span>24h ago</span><span>now</span></div>
+    </div>
+  )
+}
+
 const CARDS = [
   { icon: Users, aws: 'IAM', name: 'Roles & invites', text: 'Owner, Developer, Viewer. One invite link each. Viewers never see a secret.', Demo: RolesDemo, span: 'md:col-span-2' },
   { icon: KeyRound, aws: 'KMS', name: 'Key manager', text: 'Envelope encryption: a data key per secret, wrapped by a master key you can rotate.', Demo: KeysDemo, dark: true },
@@ -408,6 +458,9 @@ const CARDS = [
   { icon: ShieldCheck, aws: 'Trusted Advisor', name: 'Security audit', text: 'One button checks the server and every app. Score out of 100, a fix for each miss.', Demo: AuditDemo },
   { icon: GitBranch, aws: 'CodeDeploy', name: 'Blue-green & canary', text: 'Shift traffic 10 → 50 → 100%. Auto-abort on errors, instant switch back.', Demo: SplitDemo, span: 'md:col-span-2' },
   { icon: Globe, aws: 'CloudFront', name: 'Free public URL', text: 'Flip a switch, get an HTTPS link through a Cloudflare tunnel. No domain needed.', Demo: TunnelDemo },
+  { icon: Activity, aws: 'CloudWatch metrics', name: 'Monitoring', text: 'CPU, memory, disk and load for the server, usage per container, and which apps need attention.', Demo: MetricsDemo, dark: true },
+  { icon: FlaskConical, aws: 'Fault Injection', name: 'Recovery drills', text: 'Kill an app on purpose and time how long it takes to come back. Quarantine it in one click if it looks compromised.', Demo: DrillDemo },
+  { icon: Radio, aws: 'Health Dashboard', name: 'Public status page', text: 'One switch gives each app a status page: uptime and recent incidents, never logs or secrets.', Demo: StatusDemo },
 ]
 
 export function ControlTower() {
