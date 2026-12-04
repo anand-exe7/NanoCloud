@@ -73,6 +73,7 @@ const TABLE = [
   ['GET', '/audit-log', org('trail.view')],
   ['GET', '/audit-log/stats', org('trail.view')],
   ['GET', '/audit-log/verify', org('trail.view')],
+  ['GET', '/trail', org('trail.view')],
   ['GET', '/users', org('members.manage')],
   ['PATCH', '/users/:id', org('members.manage')],
   ['PATCH', '/orgs/me', org('members.manage')],

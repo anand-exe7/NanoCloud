@@ -86,6 +86,17 @@ function cleanupStaleDeployments() {
   }
 }
 
+// Load the master encryption key before serving: a missing or broken key must stop the start,
+// not surface later as "cannot decrypt" on the first env var read.
+try {
+  const info = require('./src/services/encryption').keyInfo();
+  if (info.source === 'env') console.log('Encryption key: ENCRYPTION_KEY');
+  else console.log(`Encryption key: ${info.file}${info.created ? ' (created now; back this file up)' : ''}`);
+} catch (err) {
+  console.error(`FATAL: ${err.message}`);
+  process.exit(1);
+}
+
 seedAdmin().then(() => {
   cleanupStaleDeployments();
   setInterval(cleanupStaleDeployments, 300000);

@@ -28,8 +28,16 @@ function insertChained(db, entry) {
   })();
 }
 
-function log(user, action, resourceType, resourceId, details) {
+// The caller's IP comes from the request being handled (trailService.middleware), so every audit row
+// gets one without each route passing it. opts.ip overrides it (null = no IP).
+function requestIp(opts) {
+  if (opts && opts.ip !== undefined) return opts.ip;
+  try { return require('./trailService').currentIp(); } catch { return null; }
+}
+
+function log(user, action, resourceType, resourceId, details, opts) {
   try {
+    try { require('./trailService').markAudited(); } catch { /* outside a request */ }
     const db = getDb();
     const entry = {
       user_id: user ? user.id : null,
@@ -38,7 +46,7 @@ function log(user, action, resourceType, resourceId, details) {
       resource_type: resourceType || null,
       resource_id: resourceId ? String(resourceId) : null,
       details: details ? JSON.stringify(details) : null,
-      ip_address: null,
+      ip_address: requestIp(opts),
     };
     if (process.env.AUDIT_CHAIN === '1') {
       try { insertChained(db, entry); return; } catch (err) {
