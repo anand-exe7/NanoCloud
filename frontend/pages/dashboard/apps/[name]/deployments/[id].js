@@ -1,114 +1,105 @@
+// One deployment: details and the build log (saved lines, then a live stream while it runs).
+// Data: GET /deployments/:id, GET /deployments/:id/logs, SSE /deployments/:id/logs/stream.
 import { useState, useEffect, useRef } from 'react'
 import { useRouter } from 'next/router'
 import Link from 'next/link'
-import Layout from '../../../../../components/Layout'
-import { Card, PageHeader, StatusBadge, LoadingState, Terminal } from '../../../../../components/ui'
-import api from '../../../../../lib/api'
-import { useGuard } from '../../../../../lib/AuthContext'
-import { formatDate } from '../../../../../lib/utils'
+import AppShell from '@/components/shell/AppShell'
+import { CircleX, LoaderCircle } from 'lucide-react'
+import { PageHeader, PageLoading, StatusBadge, Empty, LogBox } from '@/components/shell/parts'
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
+import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
+import api from '@/lib/api'
+import { useGuard } from '@/lib/AuthContext'
+import { formatDate } from '@/lib/utils'
+
+function Fact({ label, children }) {
+  return (
+    <div className="min-w-0">
+      <dt className="text-xs text-muted-foreground">{label}</dt>
+      <dd className="mt-1 truncate text-sm font-medium">{children}</dd>
+    </div>
+  )
+}
 
 export default function DeploymentDetailPage() {
   useGuard()
   const router = useRouter()
-  const { name, id } = router.query
-  const [deployment, setDeployment] = useState(null)
+  const name = router.query.name ? decodeURIComponent(router.query.name) : ''
+  const id = router.query.id || ''
+  const [dep, setDep] = useState(undefined)
   const [logs, setLogs] = useState([])
-  const [loading, setLoading] = useState(true)
-  const eventSourceRef = useRef(null)
-
-  const decodedName = name ? decodeURIComponent(name) : ''
-  const decodedId = id || ''
+  const box = useRef(null)
 
   useEffect(() => {
-    if (!decodedId) return
-    Promise.all([
-      api.getDeployment(decodedId).catch(() => null),
-      api.getDeploymentLogs(decodedId).catch(() => null),
-    ]).then(([data, logData]) => {
-      setDeployment(data)
-      if (Array.isArray(logData?.logs)) setLogs(logData.logs)
-      setLoading(false)
-    })
-  }, [decodedId])
+    if (!id) return
+    Promise.all([api.getDeployment(id).catch(() => null), api.getDeploymentLogs(id).catch(() => null)])
+      .then(([d, l]) => { setDep(d); if (Array.isArray(l?.logs)) setLogs(l.logs) })
+  }, [id])
 
+  // Live build log while the deployment runs.
   useEffect(() => {
-    if (!decodedId || !decodedName) return
-    // Connect to SSE stream for live logs
-    const token = api.token
-    if (!token) return
-    const url = `${process.env.NEXT_PUBLIC_API_URL || ''}/deployments/${encodeURIComponent(decodedId)}/logs/stream?token=${encodeURIComponent(token)}`
-    
-    const es = new EventSource(url)
-    eventSourceRef.current = es
-
-    es.onmessage = (event) => {
+    if (!id || !name || !api.token) return undefined
+    const es = new EventSource(`${process.env.NEXT_PUBLIC_API_URL || ''}/deployments/${encodeURIComponent(id)}/logs/stream?token=${encodeURIComponent(api.token)}`)
+    es.onmessage = (ev) => {
       try {
-        const data = JSON.parse(event.data)
-        if (data.line || data.log) {
-          setLogs(prev => [...prev, data.line || data.log])
-        }
-        if (data.state || data.status) {
-          setDeployment(prev => prev ? { ...prev, state: data.state || data.status } : prev)
-        }
-      } catch (e) {
-        setLogs(prev => [...prev, event.data])
-      }
+        const data = JSON.parse(ev.data)
+        if (data.line || data.log) setLogs(prev => [...prev, data.line || data.log])
+        if (data.state || data.status) setDep(prev => (prev ? { ...prev, state: data.state || data.status } : prev))
+      } catch { setLogs(prev => [...prev, ev.data]) }
     }
+    es.onerror = () => es.close()
+    return () => es.close()
+  }, [id, name])
 
-    es.onerror = () => {
-      es.close()
-    }
+  useEffect(() => { if (box.current) box.current.scrollTop = box.current.scrollHeight }, [logs])
 
-    return () => {
-      es.close()
-    }
-  }, [decodedId, decodedName])
+  const crumbs = [{ label: 'Apps', href: '/dashboard/apps' }, { label: name || 'App', href: `/dashboard/apps/${encodeURIComponent(name)}?tab=deployments` }]
+  if (!id || dep === undefined) return <AppShell title="Deployment" crumbs={crumbs}><PageLoading /></AppShell>
+  if (!dep) return <AppShell title="Not found" crumbs={crumbs}><Card><Empty title="Deployment not found" /></Card></AppShell>
 
-  if (loading) return <Layout title="Deployment"><LoadingState /></Layout>
-  if (!deployment && !loading) return <Layout title="Deployment"><PageHeader title="Deployment Not Found" /><p className="text-muted">This deployment does not exist.</p></Layout>
+  const sha = dep.commit_hash || dep.commit || ''
+  const running = ['PENDING', 'STARTED', 'CLONED', 'BUILT', 'DEPLOYED', 'VERIFYING', 'HEALTHY', 'ROLLBACK_STARTED', 'ROLLING_BACK'].includes(dep.state || dep.status)
+  const took = dep.created_at && dep.updated_at ? Math.max(0, Math.round((new Date(dep.updated_at) - new Date(dep.created_at)) / 1000)) : null
 
   return (
-    <Layout title="Deployment">
-      <PageHeader title={`Deployment ${(deployment?.commit_hash || decodedId).slice(0, 7)}`}>
-        <Link href={`/dashboard/apps/${encodeURIComponent(decodedName)}`} className="btn btn-ghost btn-sm">Back to App</Link>
-      </PageHeader>
+    <AppShell title={`Deployment ${(sha || id).slice(0, 7)}`} crumbs={crumbs}>
+      <PageHeader
+        title={<span className="flex flex-wrap items-center gap-3">Deployment <span className="font-mono text-2xl">{(sha || id).slice(0, 7)}</span> <StatusBadge status={dep.state || dep.status || 'pending'} /></span>}
+        description={`${dep.branch || 'main'}${dep.pusher ? ` · by ${dep.pusher}` : ''}${dep.created_at ? ` · ${formatDate(dep.created_at)}` : ''}`}
+      />
+      {dep.failure_reason && (
+        <Alert variant="destructive" className="mb-6 border-destructive/30 bg-destructive/5">
+          <CircleX />
+          <AlertTitle>Why it failed</AlertTitle>
+          <AlertDescription className="[overflow-wrap:anywhere]">{dep.failure_reason}</AlertDescription>
+        </Alert>
+      )}
 
-      <Card title="Details">
-        <div style={{ display: 'grid', gap: 'var(--space-2)' }}>
-          <div><span className="text-muted">Deployment ID:</span> <code className="text-mono">{deployment?.deployment_id || decodedId}</code></div>
-          <div><span className="text-muted">Status:</span> <StatusBadge status={deployment?.state || deployment?.status || 'pending'} /></div>
-          <div><span className="text-muted">App:</span> {decodedName}</div>
-          <div><span className="text-muted">Branch:</span> <code className="text-mono">{deployment?.branch || '-'}</code></div>
-          <div><span className="text-muted">Commit:</span> <code className="text-mono">{deployment?.commit_hash || deployment?.commit || '-'}</code></div>
-          <div><span className="text-muted">Triggered by:</span> {deployment?.pusher || '-'}</div>
-          {deployment?.target_deployment_id && (
-            <div><span className="text-muted">Restored deployment:</span> <code className="text-mono">{deployment.target_deployment_id}</code></div>
-          )}
-          {deployment?.autopsy_id && (
-            <div>
-              <span className="text-muted">Triggered by autopsy:</span>{' '}
-              <Link href={`/dashboard/apps/${encodeURIComponent(decodedName)}/autopsy?id=${encodeURIComponent(deployment.autopsy_id)}`} className="text-mono">
-                {deployment.autopsy_id}
-              </Link>
-            </div>
-          )}
-          <div>
-            <span className="text-muted">Started:</span> {deployment?.created_at ? formatDate(deployment.created_at) : '-'}
-            {deployment?.updated_at && deployment?.created_at && (
-              <span className="text-muted"> · Updated: {formatDate(deployment.updated_at)} ({Math.max(0, Math.round((new Date(deployment.updated_at) - new Date(deployment.created_at)) / 1000))}s)</span>
+      <Card className="mb-6 py-4">
+        <CardContent>
+          <dl className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-5">
+            <Fact label="Commit"><code className="font-mono" title={sha}>{sha ? sha.slice(0, 12) : '—'}</code></Fact>
+            <Fact label="Branch">{dep.branch || '—'}</Fact>
+            <Fact label="Triggered by">{dep.pusher || '—'}</Fact>
+            <Fact label="Took">{took != null && !running ? `${took}s` : running ? 'still running' : '—'}</Fact>
+            <Fact label="Deployment ID"><code className="font-mono text-xs" title={dep.deployment_id || id}>{dep.deployment_id || id}</code></Fact>
+            {dep.target_deployment_id && <Fact label="Restored version"><code className="font-mono text-xs">{dep.target_deployment_id}</code></Fact>}
+            {dep.autopsy_id && (
+              <Fact label="Caused by a crash">
+                <Link href={`/dashboard/apps/${encodeURIComponent(name)}/autopsy?id=${encodeURIComponent(dep.autopsy_id)}`} className="text-primary hover:underline">Open the autopsy</Link>
+              </Fact>
             )}
-          </div>
-          {deployment?.failure_reason && (
-            <div style={{ color: 'var(--red, #ef4444)' }}><strong>Failure reason:</strong> {deployment.failure_reason}</div>
-          )}
-        </div>
+          </dl>
+        </CardContent>
       </Card>
 
-      <Card title="Build Log">
-        <div style={{ maxHeight: 400, overflow: 'auto' }}>
-          <Terminal lines={logs} id="deployment-log" />
-        </div>
+      <Card>
+        <CardHeader>
+          <CardTitle className="flex items-center gap-2">Build log {running && <LoaderCircle className="size-4 animate-spin text-muted-foreground" />}</CardTitle>
+          <CardDescription>{running ? 'Follows the build live.' : `${logs.length} lines`}</CardDescription>
+        </CardHeader>
+        <CardContent><LogBox ref={box} lines={logs} className="max-h-[36rem]" empty="No log lines yet." /></CardContent>
       </Card>
-    </Layout>
+    </AppShell>
   )
 }

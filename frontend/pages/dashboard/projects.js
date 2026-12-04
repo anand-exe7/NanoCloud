@@ -1,55 +1,50 @@
+// Projects: groups of apps. Data: GET /projects.
 import { useState, useEffect } from 'react'
 import Link from 'next/link'
-import Layout from '../../components/Layout'
-import { Card, PageHeader } from '../../components/ui'
-import api from '../../lib/api'
-import { useGuard } from '../../lib/AuthContext'
+import { FolderKanban, ChevronRight } from 'lucide-react'
+import AppShell from '@/components/shell/AppShell'
+import { PageHeader, PageLoading, Empty } from '@/components/shell/parts'
+import { Card } from '@/components/ui/card'
+import api from '@/lib/api'
+import { useGuard } from '@/lib/AuthContext'
 
 export default function ProjectsPage() {
   useGuard()
-  const [projects, setProjects] = useState([])
-  const [loading, setLoading] = useState(true)
+  const [projects, setProjects] = useState(null)
 
   useEffect(() => {
-    api.listProjects()
-      .then(data => { if (Array.isArray(data)) setProjects(data) })
-      .catch(() => {})
-      .finally(() => setLoading(false))
+    api.listProjects().then(d => setProjects(Array.isArray(d) ? d : [])).catch(() => setProjects([]))
   }, [])
 
+  if (!projects) return <AppShell title="Projects"><PageLoading /></AppShell>
+
   return (
-    <Layout title="Projects">
-      <PageHeader
-        title="Projects"
-        description="Manage your projects"
-        actions={<Link href="/dashboard/create" className="btn btn-primary">New Project</Link>}
-      />
-      <Card>
-        {loading ? <div className="loading-state"><div className="spinner" /></div> : (
-          <div className="app-card-grid">
-            {projects.length === 0 ? (
-              <p className="text-muted">No projects yet. Create one to get started.</p>
-            ) : (
-              projects.map(p => (
-                <Link key={p.id || p.name} href={`/dashboard/projects/${p.id || p.name}`} className="app-card">
-                  <div className="app-card-left">
-                    <div className="app-card-avatar">
-                      <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
+    <AppShell title="Projects">
+      <PageHeader title="Projects" description="Apps grouped by project." />
+      <Card className="gap-0 py-0">
+        {projects.length === 0 ? (
+          <Empty icon={FolderKanban} title="No projects yet">Projects appear here once apps are grouped into them.</Empty>
+        ) : (
+          <ul className="divide-y">
+            {projects.map(p => {
+              const n = p.app_count ?? p.apps?.length ?? 0
+              return (
+                <li key={p.id || p.name}>
+                  <Link href={`/dashboard/projects/${p.id || p.name}`} className="group flex items-center gap-4 px-6 py-4 hover:bg-muted/60">
+                    <div className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-accent text-accent-foreground"><FolderKanban className="size-5" /></div>
+                    <div className="min-w-0 flex-1">
+                      <div className="font-medium">{p.name}</div>
+                      {p.description && <div className="truncate text-xs text-muted-foreground">{p.description}</div>}
                     </div>
-                    <div className="app-card-info">
-                      <div className="app-card-name">{p.name}</div>
-                      {p.description && <div className="app-card-desc">{p.description}</div>}
-                    </div>
-                  </div>
-                  <div className="app-card-right">
-                    <span className="text-xs text-muted">{p.app_count ?? p.apps?.length ?? 0} apps</span>
-                  </div>
-                </Link>
-              ))
-            )}
-          </div>
+                    <span className="text-sm text-muted-foreground">{n} app{n === 1 ? '' : 's'}</span>
+                    <ChevronRight className="size-4 text-muted-foreground transition-transform group-hover:translate-x-0.5" />
+                  </Link>
+                </li>
+              )
+            })}
+          </ul>
         )}
       </Card>
-    </Layout>
+    </AppShell>
   )
 }

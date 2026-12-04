@@ -1,79 +1,258 @@
-import { useState, useEffect, useRef } from 'react'
+// One app. Five tabs: Overview, Deployments, Logs, Pre-flight and Settings (which has its own side menu).
+// ?tab=<id> opens a tab and ?section=<id> a settings section (alert links and the Failure Playbook use them);
+// the old one-tab-per-feature ids (env, versions, autopsies, …) still work. ?key= prefills Environment.
+import { useState, useEffect, useCallback } from 'react'
 import { useRouter } from 'next/router'
 import Link from 'next/link'
-import Layout from '../../../components/Layout'
-import { Card, PageHeader, StatusBadge, Tabs, LoadingState, MetricsGrid } from '../../../components/ui'
-import VersionList from '../../../components/versions/VersionList'
-import PreflightReport from '../../../components/preflight/PreflightReport'
-import LogsTab from '../../../components/autopsy/LogsTab'
-import AlertSettings from '../../../components/alerts/AlertSettings'
-import QuarantineButton from '../../../components/security/QuarantineButton'
-import ChaosDrillButton from '../../../components/chaos/ChaosDrillButton'
-import AppAccess from '../../../components/access/AppAccess'
-import CanaryPanel from '../../../components/deploy/CanaryPanel'
-import PublicUrl from '../../../components/tunnel/PublicUrl'
-import api from '../../../lib/api'
-import { useGuard, useAuth } from '../../../lib/AuthContext'
-import { formatDate, timeAgo } from '../../../lib/utils'
+import { toast } from 'sonner'
+import {
+  Rocket, ArrowRight, Undo2, Trash2, Siren, GitCommitHorizontal, KeyRound, Globe, MoreHorizontal, Link2,
+  FileText, CircleX, LoaderCircle, ScanSearch,
+} from 'lucide-react'
+import AppShell from '@/components/shell/AppShell'
+import { PageHeader, PageLoading, StatusBadge, Empty, ErrorAlert, Github } from '@/components/shell/parts'
+import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
+import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
+import { Button } from '@/components/ui/button'
+import { Badge } from '@/components/ui/badge'
+import { Input } from '@/components/ui/input'
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
+import {
+  DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu'
+import {
+  AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription,
+  AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
+} from '@/components/ui/alert-dialog'
+import PreflightReport from '@/components/preflight/PreflightReport'
+import LogsTab from '@/components/autopsy/LogsTab'
+import AlertSettings from '@/components/alerts/AlertSettings'
+import QuarantineButton from '@/components/security/QuarantineButton'
+import ChaosDrillButton from '@/components/chaos/ChaosDrillButton'
+import AppAccess from '@/components/access/AppAccess'
+import CanaryPanel from '@/components/deploy/CanaryPanel'
+import PublicUrl from '@/components/tunnel/PublicUrl'
+import { cn } from '@/lib/cn'
+import api from '@/lib/api'
+import { useGuard, useAuth } from '@/lib/AuthContext'
+import { formatDate, timeAgo } from '@/lib/utils'
 
-const TAB_IDS = ['overview', 'deployments', 'strategy', 'public', 'versions', 'logs', 'autopsies', 'preflight', 'alerts', 'security', 'access', 'env', 'domains', 'settings']
+const crumbs = [{ label: 'Apps', href: '/dashboard/apps' }]
+const SPECIAL_SHA = ['HEAD', 'initial-import', 'rollback']
+const IN_PROGRESS = ['PENDING', 'STARTED', 'CLONED', 'BUILT', 'DEPLOYED', 'VERIFYING', 'HEALTHY', 'ROLLBACK_STARTED', 'ROLLING_BACK']
+const shortSha = (d) => { const s = d.commit_hash || d.commit || ''; return s && !SPECIAL_SHA.includes(s) ? s.slice(0, 7) : s }
+const seconds = (d) => (d.created_at && d.updated_at ? Math.max(0, Math.round((new Date(d.updated_at) - new Date(d.created_at)) / 1000)) : null)
+const depId = (d) => d.deployment_id || d.id
+const depState = (d) => d.state || d.status || 'pending'
+const depHref = (app, d) => `/dashboard/apps/${encodeURIComponent(app)}/deployments/${encodeURIComponent(depId(d))}`
 
-// Crash history of the app, newest first. Each row opens the autopsy page.
-function AutopsyList({ repoName, canCheck }) {
-  const [list, setList] = useState(null)
+// Old tab ids from before the tabs were merged, and where they live now.
+const LEGACY = {
+  versions: ['deployments'], strategy: ['settings', 'rollout'], public: ['settings', 'public'], autopsies: ['logs'],
+  alerts: ['settings', 'alerts'], env: ['settings', 'env'], access: ['settings', 'access'], security: ['settings', 'danger'],
+}
+
+// Answers "are you sure?" for one action. confirm: { title, body, label, run } or null.
+function Confirm({ confirm, onClose }) {
+  return (
+    <AlertDialog open={!!confirm} onOpenChange={o => { if (!o) onClose() }}>
+      <AlertDialogContent>
+        <AlertDialogHeader>
+          <AlertDialogTitle>{confirm?.title}</AlertDialogTitle>
+          <AlertDialogDescription>{confirm?.body}</AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          <AlertDialogCancel>Cancel</AlertDialogCancel>
+          <AlertDialogAction onClick={() => { confirm.run(); onClose() }}>{confirm?.label}</AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
+  )
+}
+
+function DeploymentsTable({ app, deployments, limit, canDeploy, onRollback, onCopyLink }) {
+  const router = useRouter()
+  const rows = limit ? deployments.slice(0, limit) : deployments
+  if (rows.length === 0) return <Empty icon={Rocket} title="No deployments yet">Push to the branch, or press Deploy.</Empty>
+  return (
+    <Table>
+      <TableHeader>
+        <TableRow>
+          <TableHead className="pl-6">Status</TableHead>
+          <TableHead>Commit</TableHead>
+          <TableHead className="hidden sm:table-cell">By</TableHead>
+          <TableHead>When</TableHead>
+          {!limit && <TableHead className="hidden text-right md:table-cell">Took</TableHead>}
+          <TableHead className="w-12 pr-4"><span className="sr-only">Actions</span></TableHead>
+        </TableRow>
+      </TableHeader>
+      <TableBody>
+        {rows.map(d => {
+          const id = depId(d); const st = depState(d); const s = seconds(d)
+          const canRollBack = canDeploy && st === 'SUCCESS' && !d.active
+          const imageGone = d.image_available === false
+          return (
+            <TableRow key={id} className="cursor-pointer" onClick={() => router.push(depHref(app, d))}>
+              <TableCell className="pl-6">
+                <div className="flex items-center gap-2"><StatusBadge status={st} />{d.active && <Badge variant="info">live</Badge>}</div>
+                {d.failure_reason && <div className="mt-1 max-w-[16rem] truncate text-xs text-destructive" title={d.failure_reason}>{d.failure_reason}</div>}
+              </TableCell>
+              <TableCell>
+                <div className="flex items-center gap-1.5 font-mono text-xs"><GitCommitHorizontal className="size-3.5 text-muted-foreground" />{shortSha(d) || '—'}</div>
+                <div className="text-xs text-muted-foreground">{d.branch || 'main'}{d.target_deployment_id ? ' · rollback' : ''}</div>
+              </TableCell>
+              <TableCell className="hidden text-muted-foreground sm:table-cell">{d.pusher || '—'}</TableCell>
+              <TableCell className="whitespace-nowrap text-muted-foreground" title={d.created_at ? formatDate(d.created_at) : ''}>{d.created_at ? timeAgo(d.created_at) : '—'}</TableCell>
+              {!limit && <TableCell className="hidden text-right text-muted-foreground tabular-nums md:table-cell">{s != null && !IN_PROGRESS.includes(st) ? `${s}s` : '—'}</TableCell>}
+              <TableCell className="pr-4" onClick={e => e.stopPropagation()}>
+                <DropdownMenu>
+                  <DropdownMenuTrigger asChild>
+                    <Button variant="ghost" size="icon" className="size-8" aria-label={`Actions for ${shortSha(d) || id}`}><MoreHorizontal /></Button>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="end" className="w-56">
+                    <DropdownMenuItem asChild><Link href={depHref(app, d)}><FileText /> Build log</Link></DropdownMenuItem>
+                    {canRollBack && (
+                      <>
+                        <DropdownMenuSeparator />
+                        <DropdownMenuItem disabled={imageGone} onSelect={() => onRollback(d)}><Undo2 /> {imageGone ? 'Image removed: cannot roll back' : 'Roll back to this version'}</DropdownMenuItem>
+                        <DropdownMenuItem disabled={imageGone} onSelect={() => onCopyLink(d)}><Link2 /> Copy one-click rollback link</DropdownMenuItem>
+                      </>
+                    )}
+                  </DropdownMenuContent>
+                </DropdownMenu>
+              </TableCell>
+            </TableRow>
+          )
+        })}
+      </TableBody>
+    </Table>
+  )
+}
+
+function Incidents({ repoName, list, canCheck, onReload }) {
   const [checking, setChecking] = useState(false)
-  const [checkMsg, setCheckMsg] = useState('')
-
-  const load = () => {
-    api.listAutopsies(repoName).then(l => setList(Array.isArray(l) ? l : [])).catch(() => setList([]))
-  }
-  useEffect(() => { load() }, [repoName])
-
-  const runCheck = async () => {
-    setChecking(true); setCheckMsg('')
+  // Asks the server to inspect the container right now instead of waiting for the crash monitor.
+  const check = async () => {
+    setChecking(true)
     try {
       const res = await api.post(`/apps/${encodeURIComponent(repoName)}/crashes`, {})
-      if (res && res.id) {
-        setCheckMsg(`Crash detected (${res.reason}) — recorded autopsy ${res.id}.`)
-        load()
-      } else {
-        setCheckMsg('Container is healthy — no crash detected.')
-      }
-    } catch (e) { setCheckMsg(e.message) } finally { setChecking(false) }
+      if (res && res.id) { toast.error(`Crash found: ${String(res.reason).replace('_', ' ')}`, { description: 'An autopsy was recorded.' }); onReload() }
+      else toast.success('The container is healthy', { description: 'No crash found.' })
+    } catch (e) { toast.error(e.message) } finally { setChecking(false) }
   }
-
-  if (list === null) return <Card title="Crash autopsies"><LoadingState /></Card>
   return (
-    <Card title={`Crash autopsies (${list.length})`} actions={
-      <div style={{ display: 'flex', gap: 'var(--space-2)' }}>
-        <button className="btn btn-ghost btn-sm" onClick={load}>Refresh</button>
-        {canCheck && <button className="btn btn-outline btn-sm" onClick={runCheck} disabled={checking}>{checking ? 'Checking…' : 'Check container now'}</button>}
-      </div>
-    }>
-      {checkMsg && <p className="text-xs text-muted" style={{ marginBottom: 'var(--space-2)' }}>{checkMsg}</p>}
-      {list.length === 0 ? <p className="text-muted">No crashes recorded yet. When the app crashes (OOM, restart loop, non-zero exit, or failed health checks), Sentinel automatically captures logs, commit diff, and playbook fixes here.</p> : list.map(a => {
-        const sugCount = Array.isArray(a.suggestions) ? a.suggestions.length : 0
-        return (
-        <Link key={a.id} href={`/dashboard/apps/${encodeURIComponent(repoName)}/autopsy?id=${encodeURIComponent(a.id)}`} className="app-card" style={{ marginBottom: 'var(--space-2)' }}>
-          <div className="app-card-info" style={{ flex: 1, display: 'grid', gap: 4 }}>
-            <div style={{ display: 'flex', gap: 'var(--space-2)', alignItems: 'center', flexWrap: 'wrap' }}>
-              <span className="badge badge-danger">{String(a.reason).replace('_', ' ')}</span>
-              {a.exit_code != null && <span className="badge badge-default text-mono">exit {a.exit_code}</span>}
-              {a.oom_killed && <span className="badge badge-danger">OOM</span>}
-              {a.drill && <span className="badge badge-info">DRILL</span>}
-              <span className={`badge badge-${a.rollback_status === 'success' ? 'success' : a.rollback_status === 'failed' ? 'danger' : 'default'}`}>rollback: {a.rollback_status}</span>
-              {sugCount > 0 && <span className="badge badge-warning">{sugCount} playbook fix{sugCount > 1 ? 'es' : ''}</span>}
-            </div>
-            <div className="text-xs text-muted" style={{ display: 'flex', gap: 'var(--space-3)', flexWrap: 'wrap' }}>
-              <code className="text-mono">{a.id}</code>
-              <span>{a.detected_at ? formatDate(a.detected_at) : ''}</span>
-              {a.rolled_back_to && <span>→ restored <code className="text-mono">{a.rolled_back_to}</code></span>}
-            </div>
-          </div>
-        </Link>
-        )
-      })}
+    <Card className="gap-0 pb-0">
+      <CardHeader className="border-b pb-4">
+        <CardTitle>Crashes{list && list.length ? ` (${list.length})` : ''}</CardTitle>
+        <CardDescription>When the app crashes, Sentinel records the logs, the code change and a likely fix, and how it recovered.</CardDescription>
+        {canCheck && <CardAction><Button variant="outline" size="sm" onClick={check} disabled={checking}>{checking ? <><LoaderCircle className="animate-spin" /> Checking…</> : <><ScanSearch /> Check container now</>}</Button></CardAction>}
+      </CardHeader>
+      {list === null ? <CardContent className="py-6 text-sm text-muted-foreground">Loading…</CardContent>
+        : list.length === 0 ? <Empty icon={Siren} title="No crashes recorded">Out of memory, restart loops, bad exits and failed health checks show up here automatically.</Empty>
+          : (
+            <ul className="divide-y">
+              {list.map(a => {
+                const fixes = Array.isArray(a.suggestions) ? a.suggestions.length : 0
+                return (
+                  <li key={a.id}>
+                    <Link href={`/dashboard/apps/${encodeURIComponent(repoName)}/autopsy?id=${encodeURIComponent(a.id)}`} className="flex items-center gap-3 px-6 py-3.5 hover:bg-muted/60">
+                      <div className="grid min-w-0 flex-1 gap-1.5">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <Badge variant="danger">{String(a.reason).replace('_', ' ')}</Badge>
+                          {a.exit_code != null && <Badge variant="secondary" className="font-mono">exit {a.exit_code}</Badge>}
+                          {a.oom_killed && <Badge variant="danger">out of memory</Badge>}
+                          {a.drill && <Badge variant="info">drill</Badge>}
+                          <Badge variant={a.rollback_status === 'success' ? 'success' : a.rollback_status === 'failed' ? 'danger' : 'secondary'}>{a.rollback_status === 'success' ? 'recovered' : `rollback: ${a.rollback_status}`}</Badge>
+                          {fixes > 0 && <Badge variant="warning">{fixes} likely fix{fixes > 1 ? 'es' : ''}</Badge>}
+                        </div>
+                        <div className="flex flex-wrap gap-x-3 text-xs text-muted-foreground">
+                          <span>{a.detected_at ? formatDate(a.detected_at) : ''}</span>
+                          {a.rolled_back_to && <span>restored <code className="font-mono">{a.rolled_back_to}</code></span>}
+                        </div>
+                      </div>
+                      <ArrowRight className="size-4 shrink-0 text-muted-foreground" />
+                    </Link>
+                  </li>
+                )
+              })}
+            </ul>
+          )}
     </Card>
+  )
+}
+
+function EnvSection({ repoName, canWrite, initialKey, onConfirm }) {
+  const [vars, setVars] = useState(null)
+  const [key, setKey] = useState(initialKey || '')
+  const [value, setValue] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const load = useCallback(() => api.listEnvVars(repoName).then(l => setVars(Array.isArray(l) ? l : [])).catch(e => { setVars([]); setError(e.message) }), [repoName])
+  useEffect(() => { load() }, [load])
+  useEffect(() => { if (initialKey) setKey(initialKey) }, [initialKey])
+
+  const save = async (e) => {
+    e.preventDefault()
+    if (!key.trim()) return
+    setBusy(true); setError('')
+    try { await api.setEnvVar(repoName, key.trim(), value); toast.success(`${key.trim()} saved`, { description: 'It applies on the next deploy.' }); setKey(''); setValue(''); load() }
+    catch (err) { setError(err.message) } finally { setBusy(false) }
+  }
+  const remove = (k) => onConfirm({
+    title: `Delete ${k}?`, body: 'The app keeps its current value until the next deploy.', label: 'Delete',
+    run: async () => { try { await api.deleteEnvVar(repoName, k); toast.success(`${k} deleted`); load() } catch (e) { setError(e.message) } },
+  })
+
+  return (
+    <Card className="gap-0 pb-0">
+      <CardHeader className="pb-4">
+        <CardTitle>Environment variables</CardTitle>
+        <CardDescription>Stored encrypted and never shown again after saving. Changes apply on the next deploy.</CardDescription>
+      </CardHeader>
+      {canWrite && (
+        <form onSubmit={save} className="flex flex-wrap gap-2 border-b px-6 pb-4">
+          <Input className="w-full font-mono sm:w-52" placeholder="KEY_NAME" value={key} onChange={e => setKey(e.target.value.toUpperCase().replace(/[^A-Z0-9_]/g, '_'))} aria-label="Variable name" />
+          <Input className="min-w-0 flex-1 font-mono" type="password" placeholder="Value" value={value} onChange={e => setValue(e.target.value)} aria-label="Variable value" autoComplete="off" />
+          <Button type="submit" disabled={busy || !key.trim()}>{busy ? 'Saving…' : 'Add'}</Button>
+        </form>
+      )}
+      <ErrorAlert className="mx-6 mt-4">{error}</ErrorAlert>
+      {vars === null ? <CardContent className="py-6 text-sm text-muted-foreground">Loading…</CardContent>
+        : vars.length === 0 ? <Empty icon={KeyRound} title="No variables yet">Add things like DATABASE_URL or API keys here instead of committing them.</Empty>
+          : (
+            <ul className="divide-y">
+              {vars.map(v => (
+                <li key={v.key} className="flex items-center gap-3 px-6 py-3">
+                  <code className="min-w-0 flex-1 truncate font-mono text-sm font-medium">{v.key}</code>
+                  <code className="font-mono text-xs text-muted-foreground">{v.value || '••••••••'}</code>
+                  {canWrite && <Button variant="ghost" size="icon" className="size-8" onClick={() => remove(v.key)} aria-label={`Delete ${v.key}`}><Trash2 /></Button>}
+                </li>
+              ))}
+            </ul>
+          )}
+    </Card>
+  )
+}
+
+function Stat({ label, value, note, mono }) {
+  return (
+    <Card className="gap-1.5 py-4">
+      <CardHeader className="px-5">
+        <CardDescription>{label}</CardDescription>
+        <CardTitle className={cn('truncate text-xl font-semibold', mono ? 'font-mono' : 'font-display')}>{value}</CardTitle>
+      </CardHeader>
+      {note && <CardContent className="truncate px-5 text-xs text-muted-foreground">{note}</CardContent>}
+    </Card>
+  )
+}
+
+function Detail({ label, children }) {
+  return (
+    <div className="grid gap-1 py-2.5 sm:grid-cols-[8rem_1fr]">
+      <dt className="text-sm text-muted-foreground">{label}</dt>
+      <dd className="min-w-0 text-sm break-words">{children}</dd>
+    </div>
   )
 }
 
@@ -81,281 +260,253 @@ export default function AppDetailPage() {
   useGuard()
   const { can } = useAuth() // what this person's role allows (the server enforces it as well)
   const router = useRouter()
-  const { name } = router.query
-  const [app, setApp] = useState(null)
+  const name = router.query.name ? decodeURIComponent(router.query.name) : ''
+  const [app, setApp] = useState(undefined)
   const [deployments, setDeployments] = useState([])
-  const [envVars, setEnvVars] = useState([])
-  const [envKey, setEnvKey] = useState('')
-  const [envValue, setEnvValue] = useState('')
-  const [envBusy, setEnvBusy] = useState(false)
-  const [envError, setEnvError] = useState('')
   const [domains, setDomains] = useState([])
-  const [selectedTab, setTab] = useState('overview')
-  const [loading, setLoading] = useState(true)
+  const [crashes, setCrashes] = useState(null)
+  const [confirm, setConfirm] = useState(null)
 
-  // ?tab=autopsies etc. (used by links in alerts and by the Failure Playbook buttons)
+  // The open tab and settings section live in the URL, so links and the back button work.
+  const rawTab = typeof router.query.tab === 'string' ? router.query.tab : 'overview'
+  const [tab, legacySection] = LEGACY[rawTab] || [rawTab]
+  const section = (typeof router.query.section === 'string' && router.query.section) || legacySection || ''
+  const go = (t, s) => {
+    const query = { ...router.query, tab: t }
+    if (s) query.section = s; else delete query.section
+    router.replace({ pathname: router.pathname, query }, undefined, { shallow: true, scroll: false })
+  }
+
+  // Deployments, with whether each one's image still exists (from the versions list) so rollback can say so up front.
+  const loadDeployments = useCallback(() => Promise.all([
+    api.listAppDeployments(name).catch(() => null),
+    api.getVersions(name).catch(() => []),
+  ]).then(([d, v]) => {
+    if (!Array.isArray(d)) return
+    const gone = new Set((Array.isArray(v) ? v : []).filter(x => x.image_available === false).map(x => x.deployment_id))
+    setDeployments(d.map(x => (gone.has(depId(x)) ? { ...x, image_available: false } : x)))
+  }), [name])
+
+  const loadCrashes = useCallback(() => api.listAutopsies(name).then(l => setCrashes(Array.isArray(l) ? l : [])).catch(() => setCrashes([])), [name])
+
   useEffect(() => {
-    const t = router.query.tab
-    if (typeof t === 'string' && TAB_IDS.includes(t)) setTab(t)
-    if (typeof router.query.key === 'string' && router.query.key) setEnvKey(router.query.key)
-  }, [router.query.tab, router.query.key])
+    if (!name) return
+    Promise.all([api.getApp(name).catch(() => null), api.listCustomDomains(name).catch(() => [])])
+      .then(([a, doms]) => { setApp(a); if (Array.isArray(doms)) setDomains(doms) })
+    loadCrashes()
+    loadDeployments()
+  }, [name, loadDeployments, loadCrashes])
 
-  const decodedName = name ? decodeURIComponent(name) : ''
-
+  // While a deploy is running, refresh every few seconds so the page follows it.
+  const latest = deployments[0]
+  const deploying = !!latest && IN_PROGRESS.includes(depState(latest))
   useEffect(() => {
-    if (!decodedName) return
-    setLoading(true)
-    Promise.all([
-      api.getApp(decodedName).catch(() => null),
-      api.listAppDeployments(decodedName).catch(() => []),
-      api.listCustomDomains(decodedName).catch(() => []),
-    ]).then(([a, deps, doms]) => {
-      setApp(a)
-      if (Array.isArray(deps)) setDeployments(deps)
-      if (Array.isArray(doms)) setDomains(doms)
-      setLoading(false)
-    })
-  }, [decodedName])
+    if (!deploying) return undefined
+    const id = setInterval(loadDeployments, 4000)
+    return () => clearInterval(id)
+  }, [deploying, loadDeployments])
 
-  const loadEnvVars = () => {
-    if (!decodedName) return
-    api.listEnvVars(decodedName)
-      .then(list => setEnvVars(Array.isArray(list) ? list : []))
-      .catch(() => setEnvVars([]))
+  if (!name || app === undefined) return <AppShell title={name || 'App'} crumbs={crumbs}><PageLoading /></AppShell>
+  if (!app) {
+    return (
+      <AppShell title="Not found" crumbs={crumbs}>
+        <Card><Empty title="App not found">It does not exist, or you do not have access to it.</Empty></Card>
+      </AppShell>
+    )
   }
 
-  // Fetch env vars when tab changes to env
-  useEffect(() => {
-    if (selectedTab === 'env' && decodedName) loadEnvVars()
-  }, [selectedTab, decodedName])
+  const appName = app.name || app.app_name || app.repo_name || name
+  const canDeploy = can('app.deploy', name)
+  const live = deployments.find(d => d.active)
+  const failed = latest && depState(latest) === 'FAILED'
+  const status = deploying ? 'deploying' : live ? (failed ? 'degraded' : 'running') : failed ? 'failed' : 'not deployed'
+  const allDomains = [...(app.domain ? [{ domain: app.domain, verified: true, primary: true }] : []), ...domains.map(d => (typeof d === 'string' ? { domain: d } : d))]
+  const recentCrashes = (crashes || []).filter(c => !c.drill && c.detected_at && Date.now() - new Date(c.detected_at) < 7 * 86400000)
 
-  const saveEnvVar = async (e) => {
-    e.preventDefault()
-    if (!envKey.trim()) return
-    setEnvBusy(true); setEnvError('')
+  const deploy = async () => {
+    try { await api.triggerDeploy(name, { branch: app.branch || 'main' }); toast.success('Deployment started'); loadDeployments() }
+    catch (e) { toast.error(e.message) }
+  }
+  const rollback = (d) => setConfirm({
+    title: `Roll back to ${shortSha(d) || depId(d)}?`,
+    body: 'The version that is live now will be replaced by this one.',
+    label: 'Roll back',
+    run: async () => { try { await api.rollbackToDeployment(name, depId(d)); toast.success('Rollback started'); setTimeout(loadDeployments, 3000) } catch (e) { toast.error(e.message) } },
+  })
+  const copyLink = async (d) => {
     try {
-      await api.setEnvVar(decodedName, envKey.trim(), envValue)
-      setEnvKey(''); setEnvValue('')
-      loadEnvVars()
-    } catch (err) { setEnvError(err.message) }
-    setEnvBusy(false)
+      const { path, expires_at } = await api.createRollbackToken(name, depId(d))
+      const url = `${window.location.origin}${process.env.NEXT_PUBLIC_BASE_PATH || ''}${path}`
+      try { await navigator.clipboard.writeText(url); toast.success('Rollback link copied', { description: `Anyone with it can roll back until ${formatDate(expires_at)}.` }) }
+      catch { toast.message('Copy this rollback link', { description: url, duration: 20000 }) }
+    } catch (e) { toast.error(e.message) }
   }
 
-  const removeEnvVar = async (key) => {
-    if (!confirm(`Delete environment variable ${key}?`)) return
-    try {
-      await api.deleteEnvVar(decodedName, key)
-      loadEnvVars()
-    } catch (err) { setEnvError(err.message) }
-  }
-
-  const triggerDeploy = async () => {
-    try {
-      await api.triggerDeploy(decodedName, { branch: 'main' })
-      alert('Deployment triggered!')
-      api.listAppDeployments(decodedName).then(deps => { if (Array.isArray(deps)) setDeployments(deps) }).catch(() => {})
-    } catch (err) { alert(err.message) }
-  }
-
-  const rollback = async (depId) => {
-    if (!confirm('Rollback to this deployment?')) return
-    try {
-      await api.rollbackToDeployment(decodedName, depId)
-      alert('Rollback initiated!')
-    } catch (err) { alert(err.message) }
-  }
-
-  if (loading || !name) return <Layout title="App"><LoadingState /></Layout>
-  if (!app) return <Layout title="App"><PageHeader title="App Not Found" /><p className="text-muted">This app does not exist.</p></Layout>
-
-  const appName = app.name || app.app_name || app.repo_name || decodedName
-  // Tabs follow what this person's role allows on this app. (The server enforces it too: this only hides what
-  // would be refused.) Viewers never see Environment; Security is for owners and the app's creator.
-  const tabs = [
-    { id: 'overview', label: 'Overview' },
-    { id: 'deployments', label: 'Deployments' },
-    { id: 'strategy', label: 'Deploy strategy' },
-    { id: 'public', label: 'Public URL' },
-    { id: 'versions', label: 'Versions' },
-    { id: 'logs', label: 'Live logs' },
-    { id: 'autopsies', label: 'Autopsies' },
-    { id: 'preflight', label: 'Pre-flight' },
-    { id: 'alerts', label: 'Alerts' },
-    can('app.admin', decodedName) && { id: 'security', label: 'Security' },
-    can('members.manage') && { id: 'access', label: 'Access' },
-    can('app.env.read', decodedName) && { id: 'env', label: 'Environment' },
-    { id: 'domains', label: 'Domains' },
-    can('app.manage', decodedName) && { id: 'settings', label: 'Settings' },
+  // Settings sections follow what this person's role allows on this app (the server enforces it too).
+  const sections = [
+    can('app.env.read', name) && ['env', 'Environment', 'Secrets and config'],
+    ['rollout', 'Deploy strategy', 'Standard, canary or blue-green'],
+    ['public', 'Public URL', 'Share it on the internet'],
+    ['alerts', 'Alerts', 'Who hears about crashes'],
+    can('members.manage') && ['access', 'Access', 'Who can see or change it'],
+    can('app.admin', name) && ['danger', 'Danger zone', 'Quarantine and recovery drills'],
   ].filter(Boolean)
-  // A tab this role cannot see (for example from an old link) falls back to Overview.
-  const tab = tabs.some(t => t.id === selectedTab) ? selectedTab : 'overview'
+  const currentSection = sections.some(([id]) => id === section) ? section : sections[0][0]
+  const tabs = [['overview', 'Overview'], ['deployments', 'Deployments'], ['logs', 'Logs'], ['preflight', 'Pre-flight'], ['settings', 'Settings']]
+  const current = tabs.some(([id]) => id === tab) ? tab : 'overview'
 
   return (
-    <Layout title={appName}>
-      <PageHeader title={appName} description={app.description || app.repo_url || ''}>
-        <Link href="/dashboard/apps" className="btn btn-ghost btn-sm">Back to Apps</Link>
-      </PageHeader>
+    <AppShell title={appName} crumbs={crumbs}>
+      <PageHeader
+        title={<span className="flex flex-wrap items-center gap-3">{appName} <StatusBadge status={status} /></span>}
+        description={app.repo_url
+          ? <a href={app.repo_url} target="_blank" rel="noopener noreferrer" className="inline-flex max-w-full items-center gap-1.5 hover:text-foreground hover:underline"><Github className="size-3.5 shrink-0" /><span className="truncate">{app.repo_url.replace(/^https?:\/\/(www\.)?github\.com\//, '')}</span></a>
+          : app.description}
+        actions={canDeploy ? <Button onClick={deploy} disabled={deploying}>{deploying ? <><LoaderCircle className="animate-spin" /> Deploying…</> : <><Rocket /> Deploy</>}</Button> : null}
+      />
 
-      <Tabs tabs={tabs} active={tab} onChange={setTab} />
+      <Tabs value={current} onValueChange={v => go(v)}>
+        <div className="-mx-4 mb-5 overflow-x-auto px-4 md:mx-0 md:px-0">
+          <TabsList className="w-max">
+            {tabs.map(([id, label]) => (
+              <TabsTrigger key={id} value={id} className="px-3">
+                {label}
+                {id === 'logs' && recentCrashes.length > 0 && <Badge variant="danger" className="ml-1 px-1.5 py-0 text-[10px]">{recentCrashes.length}</Badge>}
+              </TabsTrigger>
+            ))}
+          </TabsList>
+        </div>
 
-      {tab === 'overview' && (
-        <>
-          <MetricsGrid metrics={[
-            { label: 'Status', value: <StatusBadge status={app.status || 'unknown'} /> },
-            { label: 'Deployments', value: String(deployments.length) },
-            { label: 'Port', value: String(app.host_port || app.container_port || '-') },
-            { label: 'Domains', value: String(domains.length || (app.domain ? 1 : 0)) },
-          ]} />
-          <Card title="Details">
-            <div style={{ display: 'grid', gap: 'var(--space-2)' }}>
-              <div><span className="text-muted">Repository:</span> {app.repo_url || '-'}</div>
-              <div><span className="text-muted">Health Path:</span> {app.health_path || '-'}</div>
-              <div><span className="text-muted">Domain:</span> {app.domain || '-'} {app.ssl ? <span className="badge badge-success">HTTPS</span> : app.domain ? <span className="badge badge-warning">HTTP</span> : null}</div>
-              <div><span className="text-muted">Created:</span> {app.registered_at ? formatDate(app.registered_at) : '-'}</div>
-            </div>
-          </Card>
-          <Card title="Quick Actions">
-            <div style={{ display: 'flex', gap: 'var(--space-2)', flexWrap: 'wrap' }}>
-              {can('app.deploy', decodedName) && <button className="btn btn-primary" onClick={triggerDeploy}>Trigger Deploy</button>}
-              <button className="btn btn-outline" onClick={() => setTab('domains')}>{can('app.manage', decodedName) ? 'Manage Domains' : 'View Domains'}</button>
-              {can('app.env.read', decodedName) && <button className="btn btn-outline" onClick={() => setTab('env')}>Environment Variables</button>}
-              {!can('app.deploy', decodedName) && <span className="text-sm text-muted">You can look at this app but not change it.</span>}
-            </div>
-          </Card>
-        </>
-      )}
-
-      {tab === 'deployments' && (
-        <Card title="Deployments">
-          {deployments.length === 0 ? (
-            <p className="text-muted">No deployments yet.</p>
-          ) : (
-            deployments.map(d => {
-              const depId = d.deployment_id || d.id
-              const depState = d.state || d.status || 'pending'
-              const durSec = d.created_at && d.updated_at ? Math.max(0, Math.round((new Date(d.updated_at) - new Date(d.created_at)) / 1000)) : null
-              const sha = d.commit_hash || d.commit || ''
-              const shortSha = sha && sha !== 'HEAD' && sha !== 'initial-import' && sha !== 'rollback' ? sha.slice(0, 7) : sha
-              return (
-              <Link
-                key={depId}
-                href={`/dashboard/apps/${encodeURIComponent(decodedName)}/deployments/${encodeURIComponent(depId)}`}
-                className="app-card"
-                style={{ marginBottom: 'var(--space-2)' }}
-              >
-                <div className="app-card-info" style={{ flex: 1, display: 'grid', gap: 4 }}>
-                  <div style={{ display: 'flex', gap: 'var(--space-2)', alignItems: 'center', flexWrap: 'wrap' }}>
-                    <StatusBadge status={depState} />
-                    {d.active && <span className="badge badge-success">LIVE</span>}
-                    <span className="text-mono">{d.branch || 'main'}</span>
-                    {shortSha && <span className="badge badge-default text-mono">{shortSha}</span>}
-                    {d.pusher && <span className="text-xs text-muted">by <strong>{d.pusher}</strong></span>}
-                    {d.target_deployment_id && <span className="text-xs text-muted">→ restored <code className="text-mono">{d.target_deployment_id}</code></span>}
-                  </div>
-                  <div className="text-xs text-muted" style={{ display: 'flex', gap: 'var(--space-3)', flexWrap: 'wrap' }}>
-                    <code className="text-mono">{depId}</code>
-                    <span>{d.created_at ? formatDate(d.created_at) : ''}</span>
-                    {durSec !== null && <span>{durSec}s</span>}
-                  </div>
-                  {d.failure_reason && (
-                    <div className="text-xs" style={{ color: 'var(--red, #ef4444)' }}>Reason: {d.failure_reason}</div>
-                  )}
-                </div>
-                {can('app.deploy', decodedName) && depState === 'SUCCESS' && !d.active && (
-                  <button className="btn btn-ghost btn-sm" onClick={(e) => { e.preventDefault(); rollback(depId) }}>
-                    Rollback
-                  </button>
-                )}
-              </Link>
-              )
-            })
+        <TabsContent value="overview" className="grid gap-6">
+          {deploying && (
+            <Alert className="border-warning/30 bg-warning-soft">
+              <LoaderCircle className="animate-spin text-warning" />
+              <AlertTitle>Deploying {shortSha(latest) || 'a new version'}</AlertTitle>
+              <AlertDescription>
+                <span>Started {timeAgo(latest.created_at)}. {live ? 'The current version keeps serving until the new one is healthy.' : ''}</span>
+                <Link href={depHref(name, latest)} className="font-medium text-foreground underline-offset-4 hover:underline">Watch the build log</Link>
+              </AlertDescription>
+            </Alert>
           )}
-        </Card>
-      )}
-
-      {tab === 'strategy' && <CanaryPanel repoName={decodedName} />}
-      {tab === 'public' && <PublicUrl repoName={decodedName} />}
-      {tab === 'versions' && <VersionList repoName={decodedName} />}
-      {tab === 'logs' && <LogsTab repoName={decodedName} />}
-      {tab === 'autopsies' && <AutopsyList repoName={decodedName} canCheck={can('app.admin', decodedName)} />}
-      {tab === 'preflight' && (
-        <PreflightReport
-          repoName={decodedName}
-          deploymentId={(deployments.find(d => d.branch !== 'rollback') || deployments[0])?.deployment_id || deployments[0]?.id}
-          onAddVariable={(key) => { if (key) setEnvKey(key); setTab('env') }}
-        />
-      )}
-      {tab === 'alerts' && <AlertSettings repoName={decodedName} />}
-      {tab === 'access' && can('members.manage') && <AppAccess repoName={decodedName} />}
-      {tab === 'security' && (
-        <>
-          <QuarantineButton repoName={decodedName} />
-          <ChaosDrillButton repoName={decodedName} />
-        </>
-      )}
-
-      {tab === 'env' && (
-        <Card title="Environment Variables">
-          {can('app.env.write', decodedName) && (
-            <form onSubmit={saveEnvVar} style={{ display: 'flex', gap: 'var(--space-2)', marginBottom: 'var(--space-3)', flexWrap: 'wrap' }}>
-              <input type="text" className="form-input" placeholder="KEY_NAME" value={envKey} onChange={e => setEnvKey(e.target.value)} style={{ flex: '1 1 160px' }} />
-              <input type="password" className="form-input" placeholder="Value" value={envValue} onChange={e => setEnvValue(e.target.value)} style={{ flex: '2 1 220px' }} />
-              <button type="submit" className="btn btn-primary btn-sm" disabled={envBusy || !envKey.trim()}>{envBusy ? 'Saving...' : 'Save'}</button>
-            </form>
+          {!deploying && failed && (
+            <Alert variant="destructive" className="border-destructive/30 bg-destructive/5">
+              <CircleX />
+              <AlertTitle>The last deploy failed{live ? ': the previous version is still serving' : ''}</AlertTitle>
+              <AlertDescription>
+                {latest.failure_reason && <span className="[overflow-wrap:anywhere]">{latest.failure_reason}</span>}
+                <span className="mt-1 flex flex-wrap gap-2">
+                  <Button size="sm" variant="outline" asChild><Link href={depHref(name, latest)}><FileText /> See the build log</Link></Button>
+                  <Button size="sm" variant="ghost" onClick={() => go('preflight')}><ScanSearch /> Pre-flight report</Button>
+                </span>
+              </AlertDescription>
+            </Alert>
           )}
-          {envError && <p className="text-danger text-sm" style={{ marginBottom: 'var(--space-2)' }}>{envError}</p>}
-          {envVars.length === 0 ? (
-            <p className="text-muted">No environment variables configured.</p>
-          ) : (
-            envVars.map(v => (
-              <div key={v.key} style={{ display: 'flex', gap: 'var(--space-2)', alignItems: 'center', padding: 'var(--space-2) 0', borderBottom: '1px solid var(--border)' }}>
-                <code style={{ flex: 1 }}>{v.key}</code>
-                <code className="text-muted">{v.value || '••••••••'}</code>
-                {can('app.env.write', decodedName) && (
-                  <button className="btn btn-ghost btn-sm" onClick={() => removeEnvVar(v.key)}>Delete</button>
-                )}
-              </div>
-            ))
-          )}
-        </Card>
-      )}
 
-      {tab === 'domains' && (
-        <Card title="Custom Domains">
-          {domains.length === 0 && !app.domain ? (
-            <p className="text-muted">No custom domains configured.</p>
-          ) : (
-            <>
-              {app.domain && (
-                <div className="app-card" style={{ cursor: 'default', marginBottom: 'var(--space-2)' }}>
-                  <div className="app-card-info"><strong>{app.domain}</strong><span className="badge badge-success" style={{ marginLeft: 8 }}>Active</span></div>
-                </div>
-              )}
-              {domains.map(d => (
-                <div key={d.domain || d} className="app-card" style={{ cursor: 'default', marginBottom: 'var(--space-2)' }}>
-                  <div className="app-card-info"><strong>{d.domain || d}</strong><span className={`badge badge-${d.verified ? 'success' : 'warning'}`}>{d.verified ? 'Verified' : 'Pending'}</span></div>
-                </div>
-              ))}
-            </>
-          )}
-        </Card>
-      )}
-
-      {tab === 'settings' && (
-        <Card title="App Settings">
-          <div style={{ display: 'grid', gap: 'var(--space-3)' }}>
-            <div className="form-group">
-              <label className="form-label">Health Check Path</label>
-              <input type="text" className="form-input" defaultValue={app.health_path || '/health'} />
-            </div>
-            <div className="form-group">
-              <label className="form-label">Container Port</label>
-              <input type="text" className="form-input" defaultValue={app.container_port || '3000'} />
-            </div>
-            {can('app.admin', decodedName) && <button className="btn btn-danger" style={{ justifySelf: 'start' }}>Delete App</button>}
+          <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
+            <Stat label="Live version" mono value={live ? shortSha(live) || '—' : '—'} note={live?.created_at ? `Deployed ${timeAgo(live.created_at)}` : 'Nothing live yet'} />
+            <Stat label="Last deploy" value={latest ? <StatusBadge status={depState(latest)} /> : '—'} note={latest?.created_at ? `${timeAgo(latest.created_at)} by ${latest.pusher || 'someone'}` : 'Never deployed'} />
+            <Stat label="Crashes, 7 days" value={crashes === null ? '—' : recentCrashes.length} note={recentCrashes.length ? 'See the Logs tab' : 'None, all good'} />
+            <Stat label="Address" value={allDomains[0]?.domain || (app.host_port ? `Port ${app.host_port}` : '—')} note={allDomains.length > 1 ? `and ${allDomains.length - 1} more domain(s)` : allDomains.length ? `Port ${app.host_port || '—'}` : 'No domain yet'} />
           </div>
-        </Card>
-      )}
-    </Layout>
+
+          <div className="grid gap-6 lg:grid-cols-5">
+            <Card className="gap-0 pb-0 lg:col-span-3">
+              <CardHeader className="border-b pb-4">
+                <CardTitle>Recent deployments</CardTitle>
+                <CardDescription>Click one to see its build log.</CardDescription>
+                {deployments.length > 0 && <CardAction><Button variant="ghost" size="sm" onClick={() => go('deployments')}>All {deployments.length} <ArrowRight /></Button></CardAction>}
+              </CardHeader>
+              <DeploymentsTable app={name} deployments={deployments} limit={5} canDeploy={canDeploy} onRollback={rollback} onCopyLink={copyLink} />
+            </Card>
+            <Card className="lg:col-span-2">
+              <CardHeader>
+                <CardTitle>Details</CardTitle>
+                {can('app.manage', name) && <CardAction><Button variant="ghost" size="sm" onClick={() => go('settings')}>Settings <ArrowRight /></Button></CardAction>}
+              </CardHeader>
+              <CardContent>
+                <dl className="divide-y">
+                  <Detail label="Branch"><code className="font-mono text-xs">{app.branch || 'main'}</code></Detail>
+                  <Detail label="Port">{app.host_port || '—'}{app.container_port ? <span className="text-muted-foreground"> → {app.container_port} inside</span> : null}</Detail>
+                  <Detail label="Health check"><code className="font-mono text-xs">{app.health_path || '—'}</code></Detail>
+                  <Detail label="Domains">
+                    {allDomains.length === 0 ? <span className="text-muted-foreground">None</span> : (
+                      <span className="grid gap-1.5">
+                        {allDomains.map(d => (
+                          <span key={d.domain} className="flex flex-wrap items-center gap-2">
+                            <a href={`${d.primary && app.ssl ? 'https' : 'http'}://${d.domain}`} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1.5 hover:underline">
+                              <Globe className="size-3.5 text-muted-foreground" /> {d.domain}
+                            </a>
+                            {d.primary ? <Badge variant={app.ssl ? 'success' : 'warning'}>{app.ssl ? 'https' : 'http'}</Badge>
+                              : <Badge variant={d.verified ? 'success' : 'warning'}>{d.verified ? 'verified' : 'pending'}</Badge>}
+                          </span>
+                        ))}
+                      </span>
+                    )}
+                  </Detail>
+                  <Detail label="Created">{app.registered_at ? formatDate(app.registered_at) : '—'}</Detail>
+                </dl>
+                {!canDeploy && <p className="mt-3 text-xs text-muted-foreground">You can look at this app but not change it.</p>}
+              </CardContent>
+            </Card>
+          </div>
+        </TabsContent>
+
+        <TabsContent value="deployments" className="grid gap-6">
+          <CanaryPanel repoName={name} part="rollouts" />
+          <Card className="gap-0 pb-0">
+            <CardHeader className="border-b pb-4">
+              <CardTitle>All deployments</CardTitle>
+              <CardDescription>Newest first. Use the <MoreHorizontal className="inline size-3.5" /> menu to roll back to an earlier version.</CardDescription>
+            </CardHeader>
+            <DeploymentsTable app={name} deployments={deployments} canDeploy={canDeploy} onRollback={rollback} onCopyLink={copyLink} />
+          </Card>
+        </TabsContent>
+
+        <TabsContent value="logs" className="grid gap-6">
+          <LogsTab repoName={name} />
+          <Incidents repoName={name} list={crashes} canCheck={can('app.admin', name)} onReload={loadCrashes} />
+        </TabsContent>
+
+        <TabsContent value="preflight">
+          <PreflightReport repoName={name} deploymentId={latest && depId(latest)} onAddVariable={() => go('settings', 'env')} />
+        </TabsContent>
+
+        <TabsContent value="settings">
+          <div className="grid gap-6 md:grid-cols-[13rem_minmax(0,1fr)]">
+            <nav aria-label="Settings" className="-mx-4 flex gap-1 overflow-x-auto px-4 md:sticky md:top-20 md:mx-0 md:flex-col md:self-start md:px-0">
+              {sections.map(([id, label, hint]) => (
+                <Button key={id} variant="ghost" onClick={() => go('settings', id)} aria-current={currentSection === id ? 'page' : undefined}
+                  className={cn('h-auto shrink-0 justify-start px-3 py-2 text-left md:w-full',
+                    currentSection === id ? 'bg-card text-foreground shadow-xs ring-1 ring-border' : 'text-muted-foreground',
+                    id === 'danger' && currentSection !== id && 'text-destructive/80')}>
+                  <span className="grid">
+                    <span className="font-medium">{label}</span>
+                    <span className="hidden text-xs font-normal text-muted-foreground md:block">{hint}</span>
+                  </span>
+                </Button>
+              ))}
+            </nav>
+
+            <div className="grid min-w-0 content-start gap-6">
+              {currentSection === 'env' && (
+                <EnvSection repoName={name} canWrite={can('app.env.write', name)} initialKey={typeof router.query.key === 'string' ? router.query.key : ''} onConfirm={setConfirm} />
+              )}
+              {currentSection === 'rollout' && <CanaryPanel repoName={name} part="strategy" />}
+              {currentSection === 'public' && <PublicUrl repoName={name} />}
+              {currentSection === 'alerts' && <AlertSettings repoName={name} />}
+              {currentSection === 'access' && <AppAccess repoName={name} />}
+              {currentSection === 'danger' && (
+                <>
+                  <QuarantineButton repoName={name} />
+                  <ChaosDrillButton repoName={name} />
+                </>
+              )}
+            </div>
+          </div>
+        </TabsContent>
+      </Tabs>
+
+      <Confirm confirm={confirm} onClose={() => setConfirm(null)} />
+    </AppShell>
   )
 }
