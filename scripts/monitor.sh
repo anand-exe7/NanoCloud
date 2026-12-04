@@ -36,6 +36,12 @@ do
         continue
     fi
 
+    # Quarantined (incident mode): never "recover" a compromised app. Idle until it is released.
+    if [ -f "$REPO_DIR/quarantined.txt" ]; then
+        sleep 30
+        continue
+    fi
+
     STATUS_CODE=$(curl -s -o /dev/null -w "%{http_code}" --connect-timeout 5 --max-time 10 "$HEALTH_URL" 2>/dev/null || echo "000")
 
     FAILURE_COUNT=$(cat "$FAILURE_COUNT_FILE")

@@ -31,6 +31,13 @@ fi
 log_info "Pipeline started for $REPO_NAME (deployment: $DEPLOYMENT_ID)"
 update_state "STARTED"
 
+# A quarantined app is frozen on purpose; a deploy would replace the evidence. Release it first.
+if [ -f "$REPOS_DIR/$REPO_NAME/quarantined.txt" ]; then
+    log_error "App is quarantined — release it before deploying"
+    update_state "FAILED" "App is quarantined; release it before deploying"
+    exit 1
+fi
+
 STEP_TIMEOUT=600  # 10 minutes per step
 run_step() {
   local label="$1"

@@ -14,8 +14,8 @@ These are the extra features on top of the core platform. The core plan, per-per
 
 | # | Add-on | Type | Owner | Effort | Switch | Status |
 |---|---|---|---|---|---|---|
-| 1 | Dependency CVE Gate | cyber | Vinoth | ~3 h | `GUARD_CVE=1` | scanner and tests written on `feat/addon-cve-gate` (WIP); wiring pending |
-| 2 | Quarantine / incident mode | cyber | Vinoth (backend), Anand (button) | ~2 h | always available, owner/admin only | skeleton only |
+| 1 | Dependency CVE Gate | cyber | Vinoth | ~3 h | `GUARD_CVE=1` | built and tested; off by default |
+| 2 | Quarantine / incident mode | cyber | Vinoth (backend), Anand (button) | ~2 h | always available, owner/admin only | built and tested |
 | 3 | Tamper-evident audit log | cyber | Anand | ~2 h | `AUDIT_CHAIN=1` | skeleton only |
 | 4 | Failure Playbooks | explain | Mirudull | ~3 h | on with the autopsy | skeleton only |
 | 5 | Env Drift Check | prevent | Vinoth | ~2 h | `GUARD_ENV_DRIFT=1` | skeleton only |
@@ -45,9 +45,10 @@ Cut order if time runs short: **3, then 2, then 7, then 1.** Keep 4, 5 and 6, wh
 
 **Notes from the first build:** the OSV batch call returns only advisory IDs, so severity and fixed version need one extra lookup per advisory. A critical or high finding in a dev-only dependency is downgraded to a warning, so dev tooling never blocks a deploy.
 
-**Files**
-- Written (on `feat/addon-cve-gate`): `src/services/dependencyScanner.js`, `test/unit/dependencyScanner.test.js`.
-- Still to edit: `scripts/preflight-cli.js` (call the scanner when `GUARD_CVE=1`), `src/routes/versions.js` (dry-run route), `.env.example`, `test/run-unit.sh`, `frontend/components/preflight/PreflightReport.js` (show advisories).
+**Files (done)**
+- `src/services/dependencyScanner.js`, `scripts/preflight-cli.js` (runs it when `GUARD_CVE=1`), `src/routes/versions.js` (dry-run route, 7 s budget because of the app's 10 s request timeout), `.env.example`.
+- Tests: `dependencyScanner.test.js`, `cve_stage.test.js` (through `preflight.sh` against a local fake OSV); also checked once against the real OSV.
+- Still for Anand: show the advisories in `frontend/components/preflight/PreflightReport.js`. Each finding carries `package`, `version`, `severity` and `advisories[]` (`id`, `severity`, `fixed`); the report has a `dependencies` summary `{ checked, vulnerable, skipped }`.
 
 ---
 
@@ -66,9 +67,18 @@ Cut order if time runs short: **3, then 2, then 7, then 1.** Keep 4, 5 and 6, wh
 
 **Limits:** it is not full forensics (no memory dump). The monitor change touches `monitor.sh`, which Mirudull also edits, so agree on it first.
 
-**Files**
-- New skeletons: `src/services/quarantineService.js`, `src/routes/quarantine.js`, `frontend/components/security/QuarantineButton.js`.
-- Existing files to edit later: `scripts/monitor.sh` and `scripts/start-monitors.sh` (skip quarantined apps), `src/app.js` (mount the route), `src/services/auditLogService.js` (audit entry), `src/services/alertService.js` (alert).
+**Notes from the build**
+- The marker file `repos/<app>/quarantined.txt` is written first. While it exists: `monitor.sh` idles, `start-monitors.sh` starts no monitor, and `pipeline.sh` and `rollback.sh` refuse to run (a deploy would replace the evidence).
+- Everything in the evidence bundle is secret-masked (environment values in `docker inspect`, log lines, process arguments), and files are owner-only (`0600`/`0700`).
+- Each evidence item is best effort and containment still happens if one fails. If nothing could be frozen the API answers HTTP 500 with `contained: false`, and the marker stays so automation keeps away.
+- Release restarts the container: after a network disconnect and reconnect its published ports must be bound again (verified with a real container).
+- API: `POST /apps/:repo/quarantine` (body `{ reason? }`), `POST .../release`, `GET /apps/:repo/quarantine`, `GET .../evidence` (`.tar.gz`). Owner or admin only; others get 404.
+
+**Files (done)**
+- `src/services/quarantineService.js`, `src/routes/quarantine.js` (mounted in `src/app.js`), `scripts/monitor.sh`, `scripts/start-monitors.sh`, `scripts/pipeline.sh`, `scripts/rollback.sh`.
+- Tests: `quarantine_guards.test.sh`, `quarantine_service.test.js`, `quarantine_api.test.js`, `quarantine_e2e.test.js` (real container).
+- Still for Anand: `frontend/components/security/QuarantineButton.js`. The alert is a hook only: it calls `alertService.sendQuarantineAlert` if Anand's service defines it.
+- The `monitor.sh` change is small (one skip block); tell Mirudull before merging.
 
 ---
 
