@@ -1,228 +1,148 @@
 # Sentinel
 
-**Sentinel** is a lightweight, self-hosted deployment control plane for single-user VPS environments. It receives GitHub webhooks and orchestrates an automated pipeline — clone, build, deploy, verify, and monitor — with automatic rollback on failure.
+**Sentinel** is a small, self-hosted deployment platform for one server. Paste a GitHub link and it clones, builds the app in Docker, gives it a live URL, streams logs, watches it, and rolls it back when it breaks. It is built for students and small teams who want a platform's safety net without a per-seat bill or a Kubernetes cluster.
 
-No databases, no queues, no Kubernetes. Just Node.js, shell scripts, and Docker.
+- **Small on purpose:** about 8,000 lines of Node.js and shell, 10 npm dependencies, and about 41 MB of memory when idle (measured on a Mac; Docker and your apps are the real cost).
+- **No database server, no queue, no cluster.** State is one SQLite file plus plain JSON/text files. Express serves the API and the built dashboard.
+- **Single server.** There is no multi-node mode and no autoscaling.
 
-## How It Works
+## What it does
 
 ```
-GitHub Push (main)
-    │
-    ▼
-┌─ Sentinel Server (Node.js/Express) ──────────────────────┐
-│  POST /webhook → HMAC verify → spawn pipeline (detached) │
-└───────────────────────────────────────────────────────────┘
-    │
-    ▼
-┌─ Pipeline (scripts/pipeline.sh) ──────────────────────────┐
-│  clone_pull → build → deploy → verify → monitor           │
-│                                     ▼                     │
-│                                ┌──────────┐               │
-│                                │ verify.sh│               │
-│                                │ (3 checks)│               │
-│                                └────┬─────┘               │
-│                                     │                     │
-│                              success/ fail                │
-│                                 │      │                  │
-│                                 ▼      ▼                  │
-│                          continue  rollback.sh            │
-└───────────────────────────────────────────────────────────┘
-    │
-    ▼
-┌─ Monitor (scripts/monitor.sh) ────────────────────────────┐
-│  Continuous health checks → auto-rollback after 5 fails   │
-│  Supervised by PM2 (scripts/start-monitors.sh)            │
-└───────────────────────────────────────────────────────────┘
+GitHub push (main)
+  → POST /webhook (HMAC-verified)
+  → pipeline.sh:  clone → Pre-flight Guard → build → deploy → verify → monitor
+                                                  └─ failed health check → rollback
 ```
 
-## Features
+| Feature | What it gives you |
+|---|---|
+| **GitHub webhook + import** | Push to `main` deploys. Import a repo from the dashboard. |
+| **Docker pipeline** | Build limits (timeout, free-disk guard), non-root container, 512 MB / 1 CPU by default, all capabilities dropped. |
+| **Health verification + auto-rollback** | 3 consecutive passes required; a failure rolls back to the previous image. |
+| **Continuous monitor** | Health check every 60 s; auto-rollback after a configurable number of failures (default 5, capped at 3 rollbacks). |
+| **Live logs** | Deployment logs and the running app's logs, streamed to the dashboard. Secrets are redacted. |
+| **Flight Recorder** | On a crash: an autopsy with the reason, exit code, out-of-memory flag, last logs, CPU/memory before the crash, and what changed since the last good commit. |
+| **Failure Playbooks** | The autopsy turns into a "likely cause" and a fix button (port mismatch, missing variable, database unreachable, out of memory, …). |
+| **Alerts** | Slack and Discord messages for crashes, rollbacks, failed deploys and quarantines, with an autopsy link and a signed 24-hour one-click rollback link. |
+| **Versions** | A list of previous versions and a one-click rollback to any of them whose image still exists. |
+| **Public status page** | Optional, off by default: whether the app is up and a short incident list. No logs, variables or commits are ever shown. |
 
-- **GitHub Webhook Integration** — HMAC-SHA256 verification, non-main branch filtering, rate limiting
-- **Docker Pipeline** — Clone (or pull existing), build image, deploy container with port mapping
-- **Health Verification** — Configurable endpoint path, retry logic, 3 consecutive passes required
-- **Auto-Rollback** — Failed verification triggers immediate rollback to previous image
-- **Continuous Monitoring** — Per-app health monitor checks every 60s, auto-rollback after configurable failure threshold (5), rollback cap (3)
-- **Port Auto-Assignment** — Automatic host port allocation with collision avoidance
-- **PID-Based Locking** — Stale lock detection via PID liveness check (no 30-minute wait on crash)
-- **PM2 Managed** — Two processes: `sentinel` (Node.js API) and `sentinel-monitors` (bash supervisor)
-- **File-Based State** — No database dependency; state stored as JSON and text files under `REPOS_DIR`
-- **Comprehensive Security** — Helmet, rate limiting, input validation, API key auth, unexpected field rejection
+### Safety add-ons (all off by default and fail open)
 
-## Prerequisites
+A problem in a check never fails your deploy.
 
-- Node.js >= 18
-- Docker
-- A GitHub repository with a webhook configured
-- (Recommended) PM2 for production: `npm install -g pm2`
+| Switch | Add-on |
+|---|---|
+| `GUARD_MODE=warn\|block` | **Pre-flight Guard:** leaked secrets and risky Dockerfile lines before the build. `warn` (default) never stops a deploy; `block` stops it with `FAILED_AT_PREFLIGHT`. |
+| `GUARD_CVE=1` | **CVE Gate:** known-vulnerable dependencies, checked against osv.dev (only package names and versions leave the server). |
+| `GUARD_ENV_DRIFT=1` | **Env Drift:** warns about environment variables the code reads that are not set. |
+| `SAFE_ROLLOUT=1` | **Safe Rollout:** the new version starts on a spare port and replaces the live one only if it passes health checks. |
+| `CHAOS_DRILL=1` | **Chaos Drill:** kills the app on purpose and measures recovery. |
+| Quarantine (always available) | Freezes a compromised app, cuts its network and saves evidence first. |
+| `AUDIT_CHAIN=1` + `AUDIT_CHAIN_KEY` | **Tamper-evident audit log:** a hash chain that detects edited or removed entries. |
+| `AI_REVIEW=1`, `AI_ROOT_CAUSE=1` | **AI Review / root cause** with Claude. Your code or crash data leaves the server, so these are opt-in. Not yet run against the live Claude API. |
+
+## Honest limits
+
+- **One server only.** Rollback goes to retained images (the active and previous ones are always kept).
+- **Safe Rollout is verify-then-replace,** not a zero-downtime traffic switch: there is a short replace window.
+- **No per-user ownership of apps in the API.** Any signed-in user can reach any app. Run Sentinel for a team that trusts its members, not for strangers' code (see `SECURITY_AUDIT.md`).
+- **The audit chain** cannot see deletion of the very newest rows unless you saved the latest hash elsewhere, and someone holding both the database and the key could rebuild it.
+- **The status page has no uptime percentage:** Sentinel does not keep health-check history, so it reports incidents instead.
+- **CVE Gate** finds known vulnerabilities only.
 
 ## Setup
 
+Requirements: Node.js 18+, Docker, and a GitHub repository with a webhook. PM2 is recommended in production.
+
 ```bash
-# Install dependencies
 npm install
-
-# Make scripts executable
 chmod +x scripts/*.sh
-
-# Configure environment
-cp .env.example .env
+cp .env.example .env        # then edit it
+mkdir -p repos
+npm run build:frontend      # builds the dashboard into frontend/out
+npm run dev                 # or: npm run prod  (PM2)
 ```
 
-Edit `.env` with your settings:
+Create the first admin by setting `ADMIN_USERNAME` and `ADMIN_PASSWORD` in `.env` before the first start.
+
+Main settings (see `.env.example` for every switch):
 
 | Variable | Default | Description |
 |---|---|---|
 | `PORT` | `3000` | Server port |
-| `GITHUB_WEBHOOK_SECRET` | — | GitHub webhook secret |
-| `SENTINEL_API_KEY` | — | API key for deployment status endpoints |
-| `REPOS_BASE_PATH` | `./repos` | Path to repos directory |
-| `SCRIPTS_PATH` | `./scripts` | Path to pipeline scripts |
-| `DATA_PATH` | `./data` | Path to app config files |
-| `BACKEND_URL` | `http://localhost:3000` | URL for scripts to reach the server |
-| `NODE_ENV` | — | Set to `production` for deployment |
+| `GITHUB_WEBHOOK_SECRET` | — (required) | Secret used to verify GitHub webhooks |
+| `SENTINEL_API_KEY` | — (required) | Admin API key; also signs rollback links |
+| `REPOS_BASE_PATH` | `./repos` | Where cloned repos and app state live (must exist) |
+| `DATA_PATH` | `./data` | SQLite database folder |
+| `BASE_URL` | `BACKEND_URL` | Public URL used in alert links. Include `/sentinel` if nginx serves the dashboard there |
+| `ALERT_WEBHOOK_URL` | — | Legacy raw webhook for failed deploys (https). Per-app Slack/Discord is set in the dashboard |
+| `ADMIN_USERNAME`, `ADMIN_PASSWORD` | — | Seeds the first admin user |
 
-## Usage
+Behind nginx, the dashboard is served under `/sentinel` and nginx strips that prefix (see `nginx.conf`). In development (`NODE_ENV` not `production`) the server strips it itself.
+
+## Using it
+
+1. Open the dashboard, sign in, and import a GitHub repository.
+2. Open the app. The tabs are: Overview, Deployments, **Versions**, **Live logs**, **Autopsies**, **Pre-flight**, **Alerts**, **Security** (quarantine and chaos drill), Environment, Domains and Settings.
+3. In **Alerts**, paste a Slack or Discord webhook URL and press "Send test alert".
+4. Admins: **Admin → Audit** shows the audit log and, with `AUDIT_CHAIN=1`, a "Log intact / Tampered" check.
+
+### API (main routes)
+
+All authenticated routes accept `Authorization: Bearer <token>` or `x-api-key`.
+
+| Method | Path | Notes |
+|---|---|---|
+| `POST` | `/webhook` | GitHub webhook (HMAC) |
+| `GET` | `/apps`, `/apps/:app` | App list and config |
+| `GET` | `/apps/:app/versions` | Versions with `active`, `previous`, `image_available` |
+| `POST` | `/apps/:app/deployments/:id/rollback` | Roll back to a version |
+| `POST` | `/apps/:app/deployments/:id/rollback-token` | Signed 24 h rollback link |
+| `GET`/`POST` | `/rollback-links/:token` | Public. `GET` only describes; `POST` performs the rollback |
+| `GET` | `/apps/:app/logs`, `/apps/:app/logs/stream` | Running app's logs (SSE stream) |
+| `GET` | `/apps/:app/autopsies`, `/autopsies/:id` | Crash autopsies |
+| `GET`/`POST` | `/apps/:app/preflight[/:deploymentId]` | Guard report / dry run |
+| `GET`/`PUT` | `/apps/:app/alerts` | Alert settings (webhook URLs are masked) |
+| `POST` | `/apps/:app/alerts/test` | Send a test alert |
+| `GET` | `/status/:app` | Public status data (404 unless the app opted in) |
+| `POST`/`GET` | `/apps/:app/quarantine[/release\|/evidence]` | Incident response |
+| `POST`/`GET` | `/apps/:app/chaos[/:drillId]` | Chaos drill (`CHAOS_DRILL=1`) |
+| `GET` | `/audit-log`, `/audit-log/verify` | Admin only |
+| `GET` | `/health` | Sentinel health |
+
+## Testing
 
 ```bash
-# Development
-npm run dev
-
-# Production (PM2)
-npm run prod
-
-# View logs
-npm run prod:logs
-
-# Status
-npm run prod:status
+bash test/run-unit.sh        # all unit, flow and end-to-end suites
+bash test/qa-smoke.sh        # container hardening checks
+cd frontend && npm test      # builds the dashboard and verifies the output
 ```
 
-### API Endpoints
+The Docker-based suites skip themselves when Docker is missing (skipped, not passed).
 
-| Method | Path | Auth | Description |
-|---|---|---|---|
-| `POST` | `/webhook` | HMAC | GitHub webhook receiver |
-| `GET` | `/apps/:repoName` | API key | Get app configuration |
-| `POST` | `/apps/:repoName/config` | API key | Update app configuration |
-| `GET` | `/deployments` | — | List all deployments |
-| `PATCH` | `/deployments/:id` | API key | Update deployment status (from scripts) |
-| `GET` | `/health` | — | Sentinel health check |
+## Releasing to a server
 
-## Pipeline Scripts
+```bash
+bash scripts/release.sh                 # builds the dashboard and writes dist/sentinel-<version>.tar.gz (+ .sha256)
+scp dist/sentinel-*.tar.gz you@server:/opt/
+# on the server: extract, then
+npm ci --omit=dev && cp .env.example .env   # edit .env
+npm run prod
+```
 
-| Script | Purpose |
+The archive holds the built dashboard but never `.env`, `node_modules`, `repos/`, `data/` or `.git`.
+
+## Project layout
+
+| Path | Purpose |
 |---|---|
-| `pipeline.sh` | Orchestrator — lock management, sequencing |
-| `clone_pull.sh` | Clone or pull repository |
-| `build.sh` | Docker image build |
-| `deploy.sh` | Stop old container, start new one with port mapping |
-| `verify.sh` | Health check with retry (3 consecutive passes) |
-| `rollback.sh` | Restore previous image on failure |
-| `monitor.sh` | Continuous health monitoring with auto-rollback |
-| `start-monitors.sh` | PM2-supervised monitor process manager |
-
-## App Configuration
-
-Each deployed app is configured via the API:
-
-```bash
-# Get app config
-curl -H "Authorization: Bearer $SENTINEL_API_KEY" http://localhost:3000/apps/myapp
-
-# Update app config
-curl -X POST \
-  -H "Authorization: Bearer $SENTINEL_API_KEY" \
-  -H "Content-Type: application/json" \
-  -d '{"host_port": 8080, "container_port": 3000, "health_path": "/health"}' \
-  http://localhost:3000/apps/myapp/config
-```
-
-## Production Deployment
-
-```bash
-# 1. Install Node.js 20+
-curl -fsSL https://deb.nodesource.com/setup_20.x | sudo -E bash -
-sudo apt-get install -y nodejs
-
-# 2. Install PM2 and Docker
-npm install -g pm2
-curl -fsSL https://get.docker.com | sh
-
-# 3. Clone and configure
-git clone <repo-url> sentinel
-cd sentinel
-npm install
-cp .env.example .env
-# Edit .env with your settings
-
-# 4. Start
-npm run prod
-```
-
-Configure nginx as a reverse proxy with Let's Encrypt SSL (see `nginx.conf`).
-
-## Architecture Notes
-
-- **Single-user design** — No multi-tenant isolation, no user management, no SaaS patterns
-- **No database** — State persisted as JSON files in `DATA_PATH` and text files in each repo's app directory under `REPOS_DIR`
-- **No queues** — Pipeline runs as a detached child process; concurrent deploys are blocked by PID-based lock files
-- **Scripts update state via API** — Each pipeline step calls `PATCH /deployments/:id` with status updates using `SENTINEL_API_KEY`
-- **`REPOS_DIR` override** — All scripts read `$REPOS_DIR` (default `/repos`), overridable via environment variable for local testing
-
-## What We Fixed — The Journey
-
-Sentinel went through several architectural hurdles to reach production stability. Here is what was found, what conflicted, and how each was resolved.
-
-### 1. Dual-Storage Inconsistency (SQLite ↔ JSON)
-
-**Problem:** App configurations were written to both SQLite (`app_configs` table) and JSON files (`data/apps/*.json`). The two stores drifted — JSON files were orphaned or stale, and reads from different code paths returned different data. Cross-user data leaks occurred when `GET /apps` returned every app regardless of ownership.
-
-**Fix:** Removed all JSON file reads/writes. SQLite became the single source of truth. Created migration v3 adding `user_id`, `domain`, `ssl`, and `previews` columns to `app_configs`. Queries were scoped to `req.user.id`. Dual-write paths in `POST /apps/import` and `DELETE /apps/:repoName` were deleted.
-
-### 2. Pipeline Domain Capture Contaminated by Log Output
-
-**Problem:** `pipeline.sh` captured the nginx domain via `NGINX_DOMAIN=$(./nginx-config.sh ...)`. But `nginx-config.sh` called `log_info` (which wrote to stdout), and `nginx -t` (which printed "syntax is ok" / "test is successful" to stdout). Both leaked into the captured variable, producing garbage like:
-```
-[INFO] Generating Nginx config for test.vinoth-sntl.uk...
-nginx: the configuration file syntax is ok
-test.vinoth-sntl.uk
-```
-This multi-line string was then passed to certbot (`-d` argument) causing "Non-ASCII domain names not supported" and written to `app_configs.domain` corrupting the database.
-
-**Fix (three rounds):**
-- Round 1: Redirected all `log_info`/`log_warn`/`log_error` functions to stderr (`>&2`) in `common.sh` and `provision-ssl.sh`.
-- Round 2: Redirected `nginx -t` and `systemctl reload nginx` output to `/dev/null` so only the final `echo "$DOMAIN"` reaches stdout.
-- Round 3: Added `certbot install --cert-name DOMAIN --nginx` to the existing-cert path so the SSL block is re-wired into freshly generated HTTP-only nginx configs.
-
-### 3. SSL Config Wiped Every Deploy
-
-**Problem:** `nginx-config.sh` always wrote a fresh HTTP-only nginx config on every deploy. If a valid Let's Encrypt cert already existed from a previous deploy, `provision-ssl.sh` skipped re-issuance but also did nothing to re-wire the cert — leaving HTTPS silently broken despite valid cert files on disk.
-
-**Fix:** Replaced the empty `exit 0` skip with `certbot install --cert-name "$PRIMARY_DOMAIN" --nginx`. This tells certbot: "edit the nginx server block to add `listen 443 ssl`, `ssl_certificate`, and HTTP→HTTPS redirect without requesting a new certificate." No Let's Encrypt rate-limit is consumed.
-
-### 4. Admin API Key Bypass for Pipeline Backend Calls
-
-**Problem:** The pipeline sends API requests to the backend with the `SENTINEL_API_KEY` (user id 0). But `requireAppOwnership` rejected these because apps are owned by real user ids (≥ 1). This broke `PATCH /apps/:repoName/domain` and `GET /apps/:repoName` when called from shell scripts.
-
-**Fix:** Added an early return in `requireAppOwnership`: if `userId === 0`, return truthy immediately. The admin API key is already a full-access secret (the deployment state endpoint trusts it the same way), so the same trust level applies to ownership checks.
-
-### 5. Deployment Status Not Visible in App Detail
-
-**Problem:** `GET /apps/:repoName` returned app config but no deployment status. Users had no way to see if their app was healthy, deploying, or failed from the API.
-
-**Fix:** Added `latestDeploymentStatus()` helper that reads the latest deployment from JSON files (the deployment source of truth for shell rollback scripts) and appends a `status` field to the app response. `GET /apps` also adds status for admin users.
-
-### Summary
-
-| Issue | Category | Resolution |
-|-------|----------|------------|
-| SQLite/JSON dual-write | Data integrity | SQLite single source of truth |
-| Log output in command substitution | Pipeline reliability | `>&2` redirect on all log functions |
-| `nginx -t` stdout leak | Pipeline reliability | `>/dev/null 2>&1` on `nginx -t` |
-| SSL config lost on redeploy | HTTPS reliability | `certbot install` instead of skip |
-| Admin API key rejected | Auth | Ownership bypass for user id 0 |
-| No deployment status | UX | `latestDeploymentStatus()` API |
+| `server.js`, `src/` | API, services, routes, SQLite |
+| `scripts/` | Pipeline shell scripts (`pipeline.sh`, `build.sh`, `deploy.sh`, `verify.sh`, `rollback.sh`, `monitor.sh`, …) |
+| `frontend/` | Next.js dashboard, exported as static files and served by Express |
+| `test/` | Unit, flow and end-to-end tests |
+| `docs/` | Plan, add-on specs, judge Q&A, history (`HISTORY.md`) |
 
 ## License
 

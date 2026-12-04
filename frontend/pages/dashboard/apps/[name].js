@@ -3,9 +3,42 @@ import { useRouter } from 'next/router'
 import Link from 'next/link'
 import Layout from '../../../components/Layout'
 import { Card, PageHeader, StatusBadge, Tabs, LoadingState, MetricsGrid } from '../../../components/ui'
+import VersionList from '../../../components/versions/VersionList'
+import PreflightReport from '../../../components/preflight/PreflightReport'
+import LogsTab from '../../../components/autopsy/LogsTab'
+import AlertSettings from '../../../components/alerts/AlertSettings'
+import QuarantineButton from '../../../components/security/QuarantineButton'
+import ChaosDrillButton from '../../../components/chaos/ChaosDrillButton'
 import api from '../../../lib/api'
 import { useGuard } from '../../../lib/AuthContext'
 import { formatDate, timeAgo } from '../../../lib/utils'
+
+const TAB_IDS = ['overview', 'deployments', 'versions', 'logs', 'autopsies', 'preflight', 'alerts', 'security', 'env', 'domains', 'settings']
+
+// Crash history of the app, newest first. Each row opens the autopsy page.
+function AutopsyList({ repoName }) {
+  const [list, setList] = useState(null)
+  useEffect(() => {
+    api.listAutopsies(repoName).then(l => setList(Array.isArray(l) ? l : [])).catch(() => setList([]))
+  }, [repoName])
+  if (list === null) return <Card title="Crash autopsies"><LoadingState /></Card>
+  return (
+    <Card title="Crash autopsies">
+      {list.length === 0 ? <p className="text-muted">No crashes recorded. If the app crashes, Sentinel saves what happened here.</p> : list.map(a => (
+        <Link key={a.id} href={`/dashboard/apps/${encodeURIComponent(repoName)}/autopsy?id=${encodeURIComponent(a.id)}`} className="app-card" style={{ marginBottom: 'var(--space-2)' }}>
+          <div className="app-card-info" style={{ flex: 1 }}>
+            <div style={{ display: 'flex', gap: 'var(--space-2)', alignItems: 'center', flexWrap: 'wrap' }}>
+              <span className="badge badge-danger">{String(a.reason).replace('_', ' ')}</span>
+              {a.drill && <span className="badge badge-info">DRILL</span>}
+              <span className={`badge badge-${a.rollback_status === 'success' ? 'success' : 'default'}`}>rollback: {a.rollback_status}</span>
+            </div>
+            <div className="text-xs text-muted">{a.detected_at ? formatDate(a.detected_at) : ''}</div>
+          </div>
+        </Link>
+      ))}
+    </Card>
+  )
+}
 
 export default function AppDetailPage() {
   useGuard()
@@ -17,6 +50,12 @@ export default function AppDetailPage() {
   const [domains, setDomains] = useState([])
   const [tab, setTab] = useState('overview')
   const [loading, setLoading] = useState(true)
+
+  // ?tab=autopsies etc. (used by links in alerts and by the Failure Playbook buttons)
+  useEffect(() => {
+    const t = router.query.tab
+    if (typeof t === 'string' && TAB_IDS.includes(t)) setTab(t)
+  }, [router.query.tab])
 
   const decodedName = name ? decodeURIComponent(name) : ''
 
@@ -66,6 +105,12 @@ export default function AppDetailPage() {
   const tabs = [
     { id: 'overview', label: 'Overview' },
     { id: 'deployments', label: 'Deployments' },
+    { id: 'versions', label: 'Versions' },
+    { id: 'logs', label: 'Live logs' },
+    { id: 'autopsies', label: 'Autopsies' },
+    { id: 'preflight', label: 'Pre-flight' },
+    { id: 'alerts', label: 'Alerts' },
+    { id: 'security', label: 'Security' },
     { id: 'env', label: 'Environment' },
     { id: 'domains', label: 'Domains' },
     { id: 'settings', label: 'Settings' },
@@ -132,6 +177,24 @@ export default function AppDetailPage() {
             ))
           )}
         </Card>
+      )}
+
+      {tab === 'versions' && <VersionList repoName={decodedName} />}
+      {tab === 'logs' && <LogsTab repoName={decodedName} />}
+      {tab === 'autopsies' && <AutopsyList repoName={decodedName} />}
+      {tab === 'preflight' && (
+        <PreflightReport
+          repoName={decodedName}
+          deploymentId={deployments[0]?.id || deployments[0]?.deployment_id}
+          onAddVariable={() => setTab('env')}
+        />
+      )}
+      {tab === 'alerts' && <AlertSettings repoName={decodedName} />}
+      {tab === 'security' && (
+        <>
+          <QuarantineButton repoName={decodedName} />
+          <ChaosDrillButton repoName={decodedName} />
+        </>
       )}
 
       {tab === 'env' && (

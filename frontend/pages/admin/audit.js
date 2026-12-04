@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react'
 import Layout from '../../components/Layout'
 import { Card, PageHeader, StatusBadge, LoadingState } from '../../components/ui'
+import AuditIntegrity from '../../components/security/AuditIntegrity'
 import api from '../../lib/api'
 import { useGuard } from '../../lib/AuthContext'
 import { formatDate } from '../../lib/utils'
@@ -22,6 +23,7 @@ export default function AdminAuditPage() {
   return (
     <Layout title="Admin Audit Log" admin>
       <PageHeader title="Audit Log" description="System-wide audit trail" />
+      <AuditIntegrity />
       <Card>
         {logs.length === 0 ? (
           <p className="text-muted">No audit log entries.</p>

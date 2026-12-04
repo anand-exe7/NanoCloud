@@ -1,20 +1,51 @@
 const { getDb } = require('../db');
 
+function sqlNow() {
+  return new Date().toISOString().slice(0, 19).replace('T', ' '); // same format as datetime('now')
+}
+
+function insertPlain(db, entry) {
+  db.prepare(`
+    INSERT INTO audit_log (user_id, username, action, resource_type, resource_id, details, ip_address)
+    VALUES (?, ?, ?, ?, ?, ?, ?)
+  `).run(entry.user_id, entry.username, entry.action, entry.resource_type, entry.resource_id, entry.details, entry.ip_address);
+}
+
+// AUDIT_CHAIN=1: store a hash chained to the previous row. Fails open to a plain insert so an audit
+// problem never breaks the request that is being audited.
+function insertChained(db, entry) {
+  const auditChain = require('./auditChain');
+  db.transaction(() => {
+    // First chained row: chain the rows that already exist so the chain covers the whole table.
+    if (!db.prepare('SELECT 1 FROM audit_log WHERE hash IS NOT NULL LIMIT 1').get()) auditChain.migrateExisting();
+    entry.created_at = sqlNow();
+    auditChain.chainEntry(entry);
+    db.prepare(`
+      INSERT INTO audit_log (user_id, username, action, resource_type, resource_id, details, ip_address, created_at, prev_hash, hash)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(entry.user_id, entry.username, entry.action, entry.resource_type, entry.resource_id, entry.details,
+      entry.ip_address, entry.created_at, entry.prev_hash, entry.hash);
+  })();
+}
+
 function log(user, action, resourceType, resourceId, details) {
   try {
     const db = getDb();
-    db.prepare(`
-      INSERT INTO audit_log (user_id, username, action, resource_type, resource_id, details, ip_address)
-      VALUES (?, ?, ?, ?, ?, ?, ?)
-    `).run(
-      user ? user.id : null,
-      user ? user.username : 'system',
+    const entry = {
+      user_id: user ? user.id : null,
+      username: user ? user.username : 'system',
       action,
-      resourceType || null,
-      resourceId ? String(resourceId) : null,
-      details ? JSON.stringify(details) : null,
-      null
-    );
+      resource_type: resourceType || null,
+      resource_id: resourceId ? String(resourceId) : null,
+      details: details ? JSON.stringify(details) : null,
+      ip_address: null,
+    };
+    if (process.env.AUDIT_CHAIN === '1') {
+      try { insertChained(db, entry); return; } catch (err) {
+        console.error(`audit chain skipped: ${err.message}`);
+      }
+    }
+    insertPlain(db, entry);
   } catch {}
 }
 

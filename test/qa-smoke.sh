@@ -9,6 +9,8 @@ PASS=0
 FAIL=0
 SCRIPT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 DEPLOY_SCRIPT="$SCRIPT_DIR/scripts/deploy.sh"
+# Hardened docker run options live in common.sh (build_run_opts), shared by deploy.sh and rollback.sh
+RUN_OPTS_SCRIPT="$SCRIPT_DIR/scripts/common.sh"
 
 assert() {
   local name="$1" cond="$2"
@@ -30,39 +32,39 @@ assert "deploy.sh exists" "[ -f '$DEPLOY_SCRIPT' ]"
 
 # 2. tmpfs mount for /var/cache/nginx present
 assert "tmpfs /var/cache/nginx:uid=1000" \
-  "grep -q '/var/cache/nginx:uid=1000' '$DEPLOY_SCRIPT'"
+  "grep -q '/var/cache/nginx:uid=1000' '$RUN_OPTS_SCRIPT'"
 
 # 3. tmpfs mount for /var/run present
 assert "tmpfs /var/run:uid=1000" \
-  "grep -q '/var/run:uid=1000' '$DEPLOY_SCRIPT'"
+  "grep -q '/var/run:uid=1000' '$RUN_OPTS_SCRIPT'"
 
 # 4. tmpfs mount for /tmp present
 assert "tmpfs /tmp:uid=1000" \
-  "grep -q '/tmp:uid=1000' '$DEPLOY_SCRIPT'"
+  "grep -q '/tmp:uid=1000' '$RUN_OPTS_SCRIPT'"
 
 # 5. --user=1000:1000 present
 assert "--user=1000:1000 present" \
-  "grep -q -- '--user=1000:1000' '$DEPLOY_SCRIPT'"
+  "grep -q -- '--user=1000:1000' '$RUN_OPTS_SCRIPT'"
 
 # 6. --security-opt=no-new-privileges present
 assert "no-new-privileges present" \
-  "grep -q 'no-new-privileges:true' '$DEPLOY_SCRIPT'"
+  "grep -q 'no-new-privileges:true' '$RUN_OPTS_SCRIPT'"
 
 # 7. --cap-drop=ALL present
 assert "cap-drop=ALL present" \
-  "grep -q 'cap-drop=ALL' '$DEPLOY_SCRIPT'"
+  "grep -q 'cap-drop=ALL' '$RUN_OPTS_SCRIPT'"
 
 # 8. --cap-add=NET_BIND_SERVICE present (allows binding to privileged ports)
 assert "cap-add=NET_BIND_SERVICE present" \
-  "grep -q 'NET_BIND_SERVICE' '$DEPLOY_SCRIPT'"
+  "grep -q 'NET_BIND_SERVICE' '$RUN_OPTS_SCRIPT'"
 
 # 9. Memory limit present
 assert "memory limit present" \
-  "grep -q -- '--memory=.512m.' '$DEPLOY_SCRIPT'"
+  "grep -q -- '--memory=.512m.' '$RUN_OPTS_SCRIPT'"
 
 # 10. CPU limit present
 assert "CPU limit present" \
-  "grep -q -- '--cpus=.1.0.' '$DEPLOY_SCRIPT'"
+  "grep -q -- '--cpus=.1.0.' '$RUN_OPTS_SCRIPT'"
 
 # 11. ENV_FILE readability check
 assert "ENV_FILE readable check added" \

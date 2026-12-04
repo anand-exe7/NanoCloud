@@ -46,6 +46,10 @@ console.log('\n=== Build Output Verification ===\n')
 assert(exists('index.html'), 'out/index.html exists')
 assert(exists('login.html'), 'out/login.html exists')
 assert(exists('dashboard.html'), 'out/dashboard.html exists')
+// Pages opened from alerts and links: src/app.js serves each of these exact files.
+assert(exists('rollback/[token].html'), 'out/rollback/[token].html exists (one-click rollback page)')
+assert(exists('status/[repoName].html'), 'out/status/[repoName].html exists (public status page)')
+assert(exists('dashboard/apps/[name]/autopsy.html'), 'out/dashboard/apps/[name]/autopsy.html exists (crash autopsy page)')
 assert(exists('tailwind.css'), 'out/tailwind.css exists')
 assert(exists('styles/globals.css'), 'out/styles/globals.css exists')
 
@@ -63,8 +67,9 @@ assert(landing.includes('"assetPrefix":"/sentinel"'), 'Landing page: assetPrefix
 assert(landing.includes('"nextExport":true'), 'Landing page: nextExport is true')
 
 // 4. Landing page — tailwind.css is the only CSS link (no globals.css)
-var cssLinks = landing.match(/<link[^>]*rel="stylesheet"[^>]*>/g) || []
-assert(cssLinks.length === 1, 'Landing page: exactly 1 CSS link')
+// The redesigned landing page also loads web fonts from Google Fonts, so count only the app's own CSS.
+var cssLinks = (landing.match(/<link[^>]*rel="stylesheet"[^>]*>/g) || []).filter(function(l) { return !l.includes('fonts.googleapis.com') })
+assert(cssLinks.length === 1, 'Landing page: exactly 1 app CSS link')
 assert(cssLinks[0].includes('/sentinel/tailwind.css'), 'Landing page: CSS link points to /sentinel/tailwind.css')
 
 // 5. Import page (GitHub repo picker — dynamic content renders client-side)
@@ -89,17 +94,16 @@ assert(createPage.includes('Next: Environment'), 'Create page: has step-2 naviga
 
 // 7. Login page
 var login = read('login.html')
-assert(login.includes('Sign In'), 'Login page: contains "Sign In"')
-assert(login.includes('Create Account'), 'Login page: contains "Create Account"')
-assert(login.includes('Enter your username'), 'Login page: has username field')
-assert(login.includes('Enter your password'), 'Login page: has password field')
+assert(login.includes('Sign in'), 'Login page: contains "Sign in"')
+assert(login.includes('Create account'), 'Login page: contains "Create account"')
+assert(login.includes('Your username'), 'Login page: has username field')
+assert(login.includes('Your password'), 'Login page: has password field')
 assert(login.includes('Back to home'), 'Login page: has "Back to home" link')
 
-// 8. Login page — loads globals.css for styling
+// 8. Login page — styled by tailwind.css (the redesigned login no longer uses the dashboard's globals.css)
 var loginCss = login.match(/<link[^>]*rel="stylesheet"[^>]*>/g) || []
-assert(loginCss.length >= 2, 'Login page: loads at least 2 CSS files (tailwind.css + globals.css)')
-var hasGlobals = loginCss.some(function(l) { return l.includes('/sentinel/styles/globals.css') })
-assert(hasGlobals, 'Login page: loads globals.css with /sentinel prefix')
+assert(loginCss.some(function(l) { return l.includes('/sentinel/tailwind.css') }), 'Login page: loads /sentinel/tailwind.css')
+assert(!loginCss.some(function(l) { return l.includes('globals.css') }), 'Login page: no dashboard globals.css bleed')
 
 // 9. Dashboard page
 var dash = read('dashboard.html')
