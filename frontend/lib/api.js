@@ -142,6 +142,7 @@ class ApiClient {
   addTeamProject(teamId, data) { return this.post(`/teams/${encodeURIComponent(teamId)}/projects`, data) }
   removeTeamProject(teamId, projId) { return this.delete(`/teams/${encodeURIComponent(teamId)}/projects/${encodeURIComponent(projId)}`) }
   getMonitoring() { return this.get('/monitoring') }
+  getServerMetrics() { return this.get('/monitoring/health') }
   getAlerts() { return this.get('/monitoring/alerts') }
   createAlert(data) { return this.post('/monitoring/alerts', data) }
   updateAlert(id, data) { return this.patch(`/monitoring/alerts/${encodeURIComponent(id)}`, data) }

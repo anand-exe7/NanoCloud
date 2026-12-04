@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { AuthProvider } from '../lib/AuthContext'
+import '../styles/admin.css'
 
 let toasts = []
 let toastId = 0
