@@ -21,6 +21,7 @@ const auditLogRoutes = require('./routes/auditLog');
 const userRoutes = require('./routes/users');
 const apiDocsRoutes = require('./routes/apiDocs');
 const versionRoutes = require('./routes/versions');
+const flightRecorderRoutes = require('./routes/flightRecorder');
 
 const app = express();
 app.set('trust proxy', 1);
@@ -45,6 +46,7 @@ app.use('/', githubRoutes);
 app.use('/', deploymentRoutes);
 app.use('/', appRoutes);
 app.use('/', versionRoutes);
+app.use('/', flightRecorderRoutes);
 app.use('/', projectRoutes);
 app.use('/', envRoutes);
 app.use('/', streamRoutes);

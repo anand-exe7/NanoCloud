@@ -9,6 +9,7 @@ run node test/unit/logRedaction.test.js
 run node test/unit/preflightGuard.test.js
 run node test/unit/safeRollout.test.js
 run node test/unit/versions_api.test.js
+run node test/unit/flightRecorder.test.js
 run bash test/unit/run_opts.test.sh
 run bash test/unit/pipeline_flow.test.sh
 run bash test/unit/preflight_stage.test.sh
