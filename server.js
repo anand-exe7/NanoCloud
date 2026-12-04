@@ -103,6 +103,7 @@ seedAdmin().then(() => {
   // Canary rollouts in progress (also after a restart): probe, widen, promote or abort.
   require('./src/services/canaryService').startWatcher();
   require('./src/services/tunnelService').startAll().catch(() => {});
+  require('./src/services/nodeLogService').startCollector();
 
   server = app.listen(config.PORT, (err) => {
     if (err) {

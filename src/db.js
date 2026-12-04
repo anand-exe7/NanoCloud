@@ -145,6 +145,28 @@ function runMigrations() {
     if (!hasOwner && first) db.prepare("UPDATE users SET role = 'owner' WHERE id = ?").run(first.id);
     db.prepare('INSERT INTO _schema_version (version) VALUES (7)').run();
   }
+
+  if (version < 8) {
+    // Node logs (docs/ROADMAP_ROUND2.md, step 8): the server's own logs in one searchable place.
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS node_logs (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        at TEXT NOT NULL,
+        source TEXT NOT NULL,
+        level TEXT NOT NULL,
+        app TEXT,
+        message TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_node_logs_at ON node_logs(at);
+      CREATE INDEX IF NOT EXISTS idx_node_logs_source ON node_logs(source, id);
+      CREATE INDEX IF NOT EXISTS idx_node_logs_level ON node_logs(level, id);
+      CREATE TABLE IF NOT EXISTS node_log_cursors (
+        name TEXT PRIMARY KEY,
+        value TEXT NOT NULL
+      );
+    `);
+    db.prepare('INSERT INTO _schema_version (version) VALUES (8)').run();
+  }
 }
 
 function initSchema() {

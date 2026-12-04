@@ -53,6 +53,7 @@ assert(exists('dashboard/apps/[name]/autopsy.html'), 'out/dashboard/apps/[name]/
 assert(exists('admin/members.html'), 'out/admin/members.html exists (members, roles and invites)')
 assert(exists('admin/trail.html'), 'out/admin/trail.html exists (activity trail)')
 assert(exists('admin/keys.html'), 'out/admin/keys.html exists (key manager)')
+assert(exists('admin/nodelogs.html'), 'out/admin/nodelogs.html exists (node logs)')
 assert(exists('invite/[token].html'), 'out/invite/[token].html exists (invite sign-up page)')
 assert(exists('tailwind.css'), 'out/tailwind.css exists')
 assert(exists('styles/globals.css'), 'out/styles/globals.css exists')
