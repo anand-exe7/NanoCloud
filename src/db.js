@@ -96,6 +96,55 @@ function runMigrations() {
     }
     db.prepare('INSERT INTO _schema_version (version) VALUES (6)').run();
   }
+
+  if (version < 7) {
+    // Roles and one organization (docs/ROADMAP_ROUND2.md, MVP item 1).
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS organizations (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        name TEXT NOT NULL,
+        created_at TEXT NOT NULL DEFAULT (datetime('now'))
+      );
+
+      -- Who may reach which app, besides the owner role (sees all) and the app's creator (apps.user_id).
+      CREATE TABLE IF NOT EXISTS app_access (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        repo_name TEXT NOT NULL,
+        user_id INTEGER NOT NULL,
+        granted_by INTEGER,
+        created_at TEXT NOT NULL DEFAULT (datetime('now')),
+        UNIQUE(repo_name, user_id),
+        FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+      );
+      CREATE INDEX IF NOT EXISTS idx_app_access_user ON app_access(user_id);
+
+      -- One-time invite links. Only a hash of the token is stored; the link is shown once.
+      CREATE TABLE IF NOT EXISTS invites (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        token_hash TEXT UNIQUE NOT NULL,
+        role TEXT NOT NULL,
+        apps TEXT NOT NULL DEFAULT '[]',
+        note TEXT,
+        created_by INTEGER,
+        created_at TEXT NOT NULL DEFAULT (datetime('now')),
+        expires_at TEXT NOT NULL,
+        used_at TEXT,
+        used_by INTEGER,
+        revoked_at TEXT
+      );
+    `);
+    if (!db.prepare('SELECT 1 FROM organizations LIMIT 1').get()) {
+      db.prepare('INSERT INTO organizations (name) VALUES (?)').run(process.env.ORG_NAME || 'My Organization');
+    }
+    // Three roles: owner, developer, viewer. Old values map: admin -> owner, member -> developer.
+    db.prepare("UPDATE users SET role = 'owner' WHERE role = 'admin'").run();
+    db.prepare("UPDATE users SET role = 'developer' WHERE role = 'member'").run();
+    // An install must never be left without an owner: if there are users but no owner, the oldest user becomes one.
+    const hasOwner = db.prepare("SELECT 1 FROM users WHERE role = 'owner' LIMIT 1").get();
+    const first = db.prepare('SELECT id FROM users ORDER BY id LIMIT 1').get();
+    if (!hasOwner && first) db.prepare("UPDATE users SET role = 'owner' WHERE id = ?").run(first.id);
+    db.prepare('INSERT INTO _schema_version (version) VALUES (7)').run();
+  }
 }
 
 function initSchema() {

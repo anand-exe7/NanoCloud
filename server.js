@@ -27,8 +27,8 @@ async function seedAdmin() {
     const apiKey = authService.generateApiKey();
     db.prepare(
       'INSERT INTO users (username, email, password_hash, api_key, role) VALUES (?, ?, ?, ?, ?)'
-    ).run(ADMIN_USERNAME, `${ADMIN_USERNAME}@admin.local`, hash, apiKey, 'admin');
-    console.log(`Admin user "${ADMIN_USERNAME}" created with role=admin`);
+    ).run(ADMIN_USERNAME, `${ADMIN_USERNAME}@admin.local`, hash, apiKey, 'owner');
+    console.log(`Admin user "${ADMIN_USERNAME}" created with role=owner`);
   } catch (err) {
     console.error('Admin seed failed:', err.message);
   }

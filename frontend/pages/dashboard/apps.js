@@ -3,10 +3,11 @@ import Link from 'next/link'
 import Layout from '../../components/Layout'
 import { Card, PageHeader, StatusBadge } from '../../components/ui'
 import api from '../../lib/api'
-import { useGuard } from '../../lib/AuthContext'
+import { useGuard, useAuth } from '../../lib/AuthContext'
 
 export default function AppsPage() {
   useGuard()
+  const { can } = useAuth() // only people who may create apps see the buttons that start one
   const [apps, setApps] = useState([])
   const [filter, setFilter] = useState('')
   const [loading, setLoading] = useState(true)
@@ -26,7 +27,7 @@ export default function AppsPage() {
     <Layout title="Apps">
       <PageHeader
         title="Apps"
-        actions={<><Link href="/dashboard/import" className="btn btn-primary">Import from GitHub</Link><Link href="/dashboard/create" className="btn btn-ghost" style={{ marginLeft: 'var(--space-2)' }}>Manual Setup</Link></>}
+        actions={can('app.create') ? <><Link href="/dashboard/import" className="btn btn-primary">Import from GitHub</Link><Link href="/dashboard/create" className="btn btn-ghost" style={{ marginLeft: 'var(--space-2)' }}>Manual Setup</Link></> : null}
       />
       <div className="search-bar" style={{ marginBottom: 'var(--space-3)' }}>
         <input

@@ -42,6 +42,27 @@ export function StatusBadge({ status }) {
   return <Badge variant={variant}>{status || 'Unknown'}</Badge>
 }
 
+// A person's role as a small badge: Owner / Developer / Viewer.
+const ROLE_LABELS = { owner: 'Owner', developer: 'Developer', viewer: 'Viewer' }
+const ROLE_VARIANTS = { owner: 'success', developer: 'info', viewer: 'secondary' }
+export function RoleBadge({ role }) {
+  const r = (role || '').toLowerCase()
+  if (!r) return null
+  return <Badge variant={ROLE_VARIANTS[r] || 'default'}>{ROLE_LABELS[r] || role}</Badge>
+}
+
+// Shown instead of a page or panel the person's role cannot use. (The server refuses the request anyway.)
+export function NoAccess({ title = 'You do not have access to this', message }) {
+  return (
+    <div className="card" style={{ maxWidth: 520 }}>
+      <div className="card-body" style={{ display: 'grid', gap: 'var(--space-2)' }}>
+        <h3 style={{ margin: 0 }}>{title}</h3>
+        <p className="text-muted" style={{ margin: 0 }}>{message || 'Ask the owner of your organization to change your role or give you access.'}</p>
+      </div>
+    </div>
+  )
+}
+
 export function PageHeader({ title, description, actions }) {
   return (
     <div className="page-header">

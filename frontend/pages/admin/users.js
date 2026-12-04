@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react'
 import Layout from '../../components/Layout'
-import { Card, PageHeader, StatusBadge, LoadingState, Table } from '../../components/ui'
+import { Card, PageHeader, StatusBadge, LoadingState, Table, RoleBadge } from '../../components/ui'
 import api from '../../lib/api'
 import { useGuard } from '../../lib/AuthContext'
 import { formatDate } from '../../lib/utils'
@@ -24,7 +24,7 @@ export default function AdminUsersPage() {
     u.id,
     u.username,
     u.email || '-',
-    <span className={`badge badge-${u.role === 'admin' ? 'success' : 'info'}`}>{u.role || 'member'}</span>,
+    <RoleBadge role={u.role} />,
     u.created_at ? formatDate(u.created_at) : '-',
   ])
 

@@ -9,11 +9,12 @@ import LogsTab from '../../../components/autopsy/LogsTab'
 import AlertSettings from '../../../components/alerts/AlertSettings'
 import QuarantineButton from '../../../components/security/QuarantineButton'
 import ChaosDrillButton from '../../../components/chaos/ChaosDrillButton'
+import AppAccess from '../../../components/access/AppAccess'
 import api from '../../../lib/api'
-import { useGuard } from '../../../lib/AuthContext'
+import { useGuard, useAuth } from '../../../lib/AuthContext'
 import { formatDate, timeAgo } from '../../../lib/utils'
 
-const TAB_IDS = ['overview', 'deployments', 'versions', 'logs', 'autopsies', 'preflight', 'alerts', 'security', 'env', 'domains', 'settings']
+const TAB_IDS = ['overview', 'deployments', 'versions', 'logs', 'autopsies', 'preflight', 'alerts', 'security', 'access', 'env', 'domains', 'settings']
 
 // Crash history of the app, newest first. Each row opens the autopsy page.
 function AutopsyList({ repoName }) {
@@ -42,13 +43,14 @@ function AutopsyList({ repoName }) {
 
 export default function AppDetailPage() {
   useGuard()
+  const { can } = useAuth() // what this person's role allows (the server enforces it as well)
   const router = useRouter()
   const { name } = router.query
   const [app, setApp] = useState(null)
   const [deployments, setDeployments] = useState([])
   const [envVars, setEnvVars] = useState({})
   const [domains, setDomains] = useState([])
-  const [tab, setTab] = useState('overview')
+  const [selectedTab, setTab] = useState('overview')
   const [loading, setLoading] = useState(true)
 
   // ?tab=autopsies etc. (used by links in alerts and by the Failure Playbook buttons)
@@ -76,12 +78,12 @@ export default function AppDetailPage() {
 
   // Fetch env vars when tab changes to env
   useEffect(() => {
-    if (tab === 'env' && decodedName && Object.keys(envVars).length === 0) {
+    if (selectedTab === 'env' && decodedName && Object.keys(envVars).length === 0) {
       api.getSettings()
         .then(d => { if (d?.env_vars) setEnvVars(d.env_vars) })
         .catch(() => {})
     }
-  }, [tab, decodedName])
+  }, [selectedTab, decodedName])
 
   const triggerDeploy = async () => {
     try {
@@ -102,6 +104,8 @@ export default function AppDetailPage() {
   if (!app) return <Layout title="App"><PageHeader title="App Not Found" /><p className="text-muted">This app does not exist.</p></Layout>
 
   const appName = app.name || app.app_name || app.repo_name || decodedName
+  // Tabs follow what this person's role allows on this app. (The server enforces it too: this only hides what
+  // would be refused.) Viewers never see Environment; Security is for owners and the app's creator.
   const tabs = [
     { id: 'overview', label: 'Overview' },
     { id: 'deployments', label: 'Deployments' },
@@ -110,11 +114,14 @@ export default function AppDetailPage() {
     { id: 'autopsies', label: 'Autopsies' },
     { id: 'preflight', label: 'Pre-flight' },
     { id: 'alerts', label: 'Alerts' },
-    { id: 'security', label: 'Security' },
-    { id: 'env', label: 'Environment' },
+    can('app.admin', decodedName) && { id: 'security', label: 'Security' },
+    can('members.manage') && { id: 'access', label: 'Access' },
+    can('app.env.read', decodedName) && { id: 'env', label: 'Environment' },
     { id: 'domains', label: 'Domains' },
-    { id: 'settings', label: 'Settings' },
-  ]
+    can('app.manage', decodedName) && { id: 'settings', label: 'Settings' },
+  ].filter(Boolean)
+  // A tab this role cannot see (for example from an old link) falls back to Overview.
+  const tab = tabs.some(t => t.id === selectedTab) ? selectedTab : 'overview'
 
   return (
     <Layout title={appName}>
@@ -142,9 +149,10 @@ export default function AppDetailPage() {
           </Card>
           <Card title="Quick Actions">
             <div style={{ display: 'flex', gap: 'var(--space-2)', flexWrap: 'wrap' }}>
-              <button className="btn btn-primary" onClick={triggerDeploy}>Trigger Deploy</button>
-              <button className="btn btn-outline" onClick={() => setTab('domains')}>Manage Domains</button>
-              <button className="btn btn-outline" onClick={() => setTab('env')}>Environment Variables</button>
+              {can('app.deploy', decodedName) && <button className="btn btn-primary" onClick={triggerDeploy}>Trigger Deploy</button>}
+              <button className="btn btn-outline" onClick={() => setTab('domains')}>{can('app.manage', decodedName) ? 'Manage Domains' : 'View Domains'}</button>
+              {can('app.env.read', decodedName) && <button className="btn btn-outline" onClick={() => setTab('env')}>Environment Variables</button>}
+              {!can('app.deploy', decodedName) && <span className="text-sm text-muted">You can look at this app but not change it.</span>}
             </div>
           </Card>
         </>
@@ -170,9 +178,11 @@ export default function AppDetailPage() {
                   </div>
                   <div className="text-xs text-muted">{d.created_at ? formatDate(d.created_at) : ''}</div>
                 </div>
-                <button className="btn btn-ghost btn-sm" onClick={(e) => { e.preventDefault(); rollback(d.id) }}>
-                  Rollback
-                </button>
+                {can('app.deploy', decodedName) && (
+                  <button className="btn btn-ghost btn-sm" onClick={(e) => { e.preventDefault(); rollback(d.id) }}>
+                    Rollback
+                  </button>
+                )}
               </Link>
             ))
           )}
@@ -190,6 +200,7 @@ export default function AppDetailPage() {
         />
       )}
       {tab === 'alerts' && <AlertSettings repoName={decodedName} />}
+      {tab === 'access' && can('members.manage') && <AppAccess repoName={decodedName} />}
       {tab === 'security' && (
         <>
           <QuarantineButton repoName={decodedName} />
@@ -244,7 +255,7 @@ export default function AppDetailPage() {
               <label className="form-label">Container Port</label>
               <input type="text" className="form-input" defaultValue={app.container_port || '3000'} />
             </div>
-            <button className="btn btn-danger" style={{ justifySelf: 'start' }}>Delete App</button>
+            {can('app.admin', decodedName) && <button className="btn btn-danger" style={{ justifySelf: 'start' }}>Delete App</button>}
           </div>
         </Card>
       )}

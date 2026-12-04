@@ -54,7 +54,22 @@ class ApiClient {
   delete(path) { return this.request('DELETE', path) }
 
   login(username, password) { return this.post('/auth/login', { username, password }) }
-  register(username, email, password) { return this.post('/auth/register', { username, email, password }) }
+  // `invite` is the token from an invite link (everyone except the very first user needs one)
+  register(username, email, password, invite) { return this.post('/auth/register', invite ? { username, email, password, invite } : { username, email, password }) }
+  getSignupStatus() { return this.get('/auth/signup-status') }
+
+  // ---- Roles, organization, members, invites ----
+  getOrg() { return this.get('/orgs/me') }
+  renameOrg(name) { return this.patch('/orgs/me', { name }) }
+  listMembers() { return this.get('/members') }
+  updateMemberRole(id, role) { return this.patch(`/members/${encodeURIComponent(id)}`, { role }) }
+  removeMember(id) { return this.delete(`/members/${encodeURIComponent(id)}`) }
+  listInvites() { return this.get('/invites') }
+  createInvite(data) { return this.post('/invites', data) }
+  revokeInvite(id) { return this.delete(`/invites/${encodeURIComponent(id)}`) }
+  describeInvite(token) { return this.get(`/invites/${encodeURIComponent(token)}`) }
+  getAppAccess(name) { return this.get(`/apps/${encodeURIComponent(name)}/access`) }
+  setAppAccess(name, userIds) { return this.put(`/apps/${encodeURIComponent(name)}/access`, { user_ids: userIds }) }
 
   async refreshToken() {
     try {

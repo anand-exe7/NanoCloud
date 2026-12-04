@@ -8,11 +8,11 @@ const { redactLine } = require('../services/logRedaction');
 const router = express.Router();
 
 function authSSE(req, res, next) {
-  const token = req.query.token || req.headers.authorization?.replace('Bearer ', '');
-  if (!token) return res.status(401).json({ message: 'Authentication required' });
-  const decoded = verifyAccessToken(token);
-  if (!decoded) return res.status(401).json({ message: 'Invalid or expired token' });
-  req.user = decoded;
+  // EventSource cannot send headers, so the token may be in the query string. The user is re-loaded from the
+  // database, so the role is always the current one (enforcePolicy has already decided what they may open).
+  const result = require('../services/identityService').authenticate(req, { allowQueryToken: true });
+  if (result.error) return res.status(401).json({ message: result.error });
+  req.user = result.user;
   next();
 }
 

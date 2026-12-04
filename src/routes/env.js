@@ -12,10 +12,9 @@ const { validateRepoName } = require('../middleware/validateInput');
 
 const router = express.Router();
 
+// Reach check (the permission itself is decided by enforcePolicy): owner role, creator, or a grant.
 function requireAppOwnership(repoName, userId) {
-  if (userId === 0) return { id: -1 }; // admin API key — bypass ownership check
-  const db = getDb();
-  return db.prepare('SELECT id FROM app_configs WHERE repo_name = ? AND user_id = ?').get(repoName, userId);
+  return require('../services/accessService').hasAppAccessById(userId, repoName);
 }
 
 router.post('/apps/:repoName/env', authMiddleware, apiRateLimiter, (req, res) => {

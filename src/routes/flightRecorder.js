@@ -19,10 +19,9 @@ const flightRecorder = require('../services/flightRecorder');
 
 const router = express.Router();
 
+// Reach check (the permission itself is decided by enforcePolicy): owner role, creator, or a grant.
 function requireAppOwnership(repoName, userId) {
-  if (userId === 0) return { id: -1 }; // admin API key
-  const db = require('../db').getDb();
-  return db.prepare('SELECT id FROM app_configs WHERE repo_name = ? AND user_id = ?').get(repoName, userId);
+  return require('../services/accessService').hasAppAccessById(userId, repoName);
 }
 
 // EventSource cannot set custom headers, so SSE accepts ?token= in addition to Bearer and x-api-key.

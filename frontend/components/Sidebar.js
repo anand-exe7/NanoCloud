@@ -1,6 +1,8 @@
 import Link from 'next/link'
 import I from './Icons'
 import { Logo } from './landing/kit'
+import { RoleBadge } from './ui'
+import { useAuth } from '../lib/AuthContext'
 
 // Only the most specific nav item matching the current path is active,
 // so "/dashboard" doesn't stay lit on "/dashboard/apps".
@@ -19,6 +21,7 @@ function findActiveHref(sections, activePath) {
 
 export function Sidebar({ sections, activePath, user }) {
   const activeHref = findActiveHref(sections, activePath)
+  const { role } = useAuth() // Owner / Developer / Viewer, shown next to the name
   return (
     <>
       <div className="sidebar-header">
@@ -55,7 +58,8 @@ export function Sidebar({ sections, activePath, user }) {
           <span className="navbar-avatar" style={{ width: 26, height: 26, fontSize: 10, margin: 0 }}>
             {user?.name ? user.name.split(' ').map(s => s[0]).join('').toUpperCase().slice(0, 2) : 'U'}
           </span>
-          <span style={{ fontSize: 'var(--text-sm)' }}>{user?.name || 'User'}</span>
+          <span style={{ fontSize: 'var(--text-sm)' }}>{user?.name || user?.username || 'User'}</span>
+          <RoleBadge role={role} />
         </Link>
       </div>
     </>

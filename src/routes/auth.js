@@ -3,9 +3,17 @@ const bcrypt = require('bcrypt');
 const { getDb } = require('../db');
 const authService = require('../services/authService');
 const auditLogService = require('../services/auditLogService');
+const inviteService = require('../services/inviteService');
+const accessService = require('../services/accessService');
 const { apiRateLimiter } = require('../middleware/rateLimiter');
 
 const router = express.Router();
+
+// Tells the login page whether "Create account" can work: only for the very first user, or with OPEN_SIGNUP=1.
+// Everyone else signs up through an invite link.
+router.get('/auth/signup-status', apiRateLimiter, (req, res) => {
+  res.json(inviteService.signupStatus());
+});
 
 router.post('/auth/register', apiRateLimiter, async (req, res) => {
   try {
@@ -18,6 +26,10 @@ router.post('/auth/register', apiRateLimiter, async (req, res) => {
     }
 
     const db = getDb();
+    // Sign-up rule: the first user is the Owner; everyone else needs a valid invite link (or OPEN_SIGNUP=1).
+    const signup = inviteService.signupDecision(req.body.invite);
+    if (!signup.allowed) return res.status(403).json({ message: signup.message });
+
     const existing = db.prepare('SELECT id FROM users WHERE username = ? OR email = ?').get(username, email);
     if (existing) {
       return res.status(409).json({ message: 'Username or email already exists' });
@@ -25,11 +37,22 @@ router.post('/auth/register', apiRateLimiter, async (req, res) => {
 
     const passwordHash = await bcrypt.hash(password, 12);
     const apiKey = authService.generateApiKey();
-    const result = db.prepare(
-      'INSERT INTO users (username, email, password_hash, api_key, role) VALUES (?, ?, ?, ?, ?)'
-    ).run(username, email, passwordHash, apiKey, 'member');
+    let result;
+    try {
+      // Create the user and use up the invite together, so one invite can never create two users.
+      result = db.transaction(() => {
+        const r = db.prepare(
+          'INSERT INTO users (username, email, password_hash, api_key, role) VALUES (?, ?, ?, ?, ?)'
+        ).run(username, email, passwordHash, apiKey, signup.role);
+        if (signup.invite) inviteService.consumeInvite(db, signup.invite, r.lastInsertRowid);
+        return r;
+      })();
+    } catch (err) {
+      if (err instanceof inviteService.InviteError) return res.status(403).json({ message: err.message });
+      throw err;
+    }
 
-    const user = { id: result.lastInsertRowid, username, role: 'member' };
+    const user = { id: result.lastInsertRowid, username, role: signup.role };
     const accessToken = authService.generateAccessToken(user);
     const refreshToken = authService.generateRefreshToken(user);
 
@@ -46,7 +69,7 @@ router.post('/auth/register', apiRateLimiter, async (req, res) => {
     res.status(201).json({
       accessToken,
       apiKey,
-      user: { id: user.id, username, email, role: 'member' },
+      user: { id: user.id, username, email, role: signup.role },
     });
   } catch (err) {
     console.error('Register error:', err);
@@ -89,7 +112,7 @@ router.post('/auth/login', apiRateLimiter, async (req, res) => {
     res.json({
       accessToken,
       apiKey: row.api_key,
-      user: { id: row.id, username: row.username, email: row.email, role: row.role },
+      user: { id: row.id, username: row.username, email: row.email, role: accessService.normalizeRole(row.role) },
     });
   } catch (err) {
     console.error('Login error:', err);

@@ -10,10 +10,9 @@ const { validateRepoName } = require('../middleware/validateInput');
 
 const router = express.Router();
 
+// Reach check (the permission itself is decided by enforcePolicy): owner role, creator, or a grant.
 function requireAppOwnership(repoName, userId) {
-  if (userId === 0) return { id: -1 }; // admin API key — bypass ownership check
-  const db = require('../db').getDb();
-  return db.prepare('SELECT id FROM app_configs WHERE repo_name = ? AND user_id = ?').get(repoName, userId);
+  return require('../services/accessService').hasAppAccessById(userId, repoName);
 }
 
 function latestDeploymentStatus(repoName) {
@@ -26,15 +25,11 @@ function latestDeploymentStatus(repoName) {
 }
 
 router.get('/apps', authMiddleware, apiRateLimiter, (req, res) => {
-  const db = require('../db').getDb();
-  let rows;
-  if (req.user.id === 0) {
-    rows = db.prepare('SELECT repo_name FROM app_configs').all();
-  } else {
-    rows = db.prepare('SELECT repo_name FROM app_configs WHERE user_id = ?').all(req.user.id);
-  }
-  const apps = rows.map(r => {
-    const cfg = appConfigService.getAppConfig(r.repo_name);
+  // Only the apps this user may reach: all of them for an owner, otherwise created or granted apps.
+  const names = require('../services/accessService').listAccessibleApps(req.user);
+  const apps = names.map(name => {
+    const cfg = appConfigService.getAppConfig(name);
+    const r = { repo_name: name };
     if (cfg) cfg.status = latestDeploymentStatus(r.repo_name);
     return cfg;
   }).filter(Boolean);
@@ -88,8 +83,7 @@ router.post('/apps/:repoName/config', authMiddleware, apiRateLimiter, (req, res)
   }
 
   const db = require('../db').getDb();
-  const appRow = db.prepare('SELECT id FROM app_configs WHERE repo_name = ? AND user_id = ?').get(repoName, req.user.id);
-  if (!appRow) {
+  if (!requireAppOwnership(repoName, req.user.id)) {
     return res.status(404).json({ message: 'App not found' });
   }
 
@@ -119,8 +113,7 @@ router.patch('/apps/:repoName', authMiddleware, apiRateLimiter, (req, res) => {
   }
 
   const db = require('../db').getDb();
-  const appRow = db.prepare('SELECT id FROM app_configs WHERE repo_name = ? AND user_id = ?').get(repoName, req.user.id);
-  if (!appRow) return res.status(404).json({ message: 'App not found' });
+  if (!requireAppOwnership(repoName, req.user.id)) return res.status(404).json({ message: 'App not found' });
   db.prepare('INSERT OR IGNORE INTO app_configs (repo_name) VALUES (?)').run(repoName);
 
   if (project_id !== undefined) {
@@ -305,7 +298,9 @@ router.delete('/apps/:repoName/custom-domains/:domain', authMiddleware, apiRateL
 
 router.get('/apps/:repoName/db-check', authMiddleware, apiRateLimiter, (req, res) => {
   const db = require('../db').getDb();
-  const row = db.prepare('SELECT * FROM app_configs WHERE repo_name = ? AND user_id = ?').get(req.params.repoName, req.user.id);
+  const row = requireAppOwnership(req.params.repoName, req.user.id)
+    ? db.prepare('SELECT * FROM app_configs WHERE repo_name = ?').get(req.params.repoName)
+    : undefined;
   res.json({ row });
 });
 

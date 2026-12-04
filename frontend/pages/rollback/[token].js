@@ -31,7 +31,12 @@ export default function RollbackLinkPage() {
 
   return (
     <>
-      <Head><title>Roll back — Sentinel</title><meta name="robots" content="noindex" /></Head>
+      <Head>
+        <title>Roll back — Sentinel</title>
+        <meta name="robots" content="noindex" />
+        {/* This page does not use Layout, which is what normally loads the dashboard styles */}
+        <link rel="stylesheet" href={`${process.env.NEXT_PUBLIC_BASE_PATH || ''}/styles/globals.css`} />
+      </Head>
       <main style={{ minHeight: '100vh', display: 'grid', placeItems: 'center', padding: 'var(--space-4, 24px)' }}>
         <div className="card" style={{ maxWidth: 480, width: '100%' }}>
           <div className="card-body" style={{ display: 'grid', gap: 'var(--space-3, 16px)' }}>

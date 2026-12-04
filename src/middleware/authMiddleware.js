@@ -1,41 +1,12 @@
-const crypto = require('crypto');
-const config = require('../config');
-const authService = require('../services/authService');
-const { getDb } = require('../db');
+const identityService = require('../services/identityService');
 
+// Route-level sign-in check. The user is loaded fresh from the database (see identityService),
+// so the role is always the current one. What the user may DO is decided by enforcePolicy.
 function authMiddleware(req, res, next) {
-  const authHeader = req.headers['authorization'];
-  const apiKey = req.headers['x-api-key'];
-
-  if (authHeader && authHeader.startsWith('Bearer ')) {
-    const token = authHeader.slice(7);
-    const decoded = authService.verifyAccessToken(token);
-    if (!decoded) {
-      return res.status(401).json({ message: 'Invalid or expired token' });
-    }
-    req.user = decoded;
-    return next();
-  }
-
-  if (apiKey) {
-    // Constant-time comparison: always compare same-length buffers
-    const keyBuf = Buffer.from(apiKey);
-    const adminKeyBuf = Buffer.from(config.SENTINEL_API_KEY);
-
-    if (keyBuf.length === adminKeyBuf.length && crypto.timingSafeEqual(keyBuf, adminKeyBuf)) {
-      req.user = { id: 0, username: 'admin', role: 'owner' };
-      return next();
-    }
-
-    const db = getDb();
-    const user = db.prepare('SELECT id, username, role FROM users WHERE api_key = ?').get(apiKey);
-    if (user) {
-      req.user = user;
-      return next();
-    }
-  }
-
-  return res.status(401).json({ message: 'Authentication required' });
+  const result = identityService.authenticate(req);
+  if (result.error) return res.status(401).json({ message: result.error });
+  req.user = result.user;
+  return next();
 }
 
 module.exports = authMiddleware;

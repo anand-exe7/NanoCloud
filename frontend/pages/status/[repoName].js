@@ -30,7 +30,11 @@ export default function PublicStatusPage() {
 
   return (
     <>
-      <Head><title>{repo ? `${repo} status` : 'Status'} — Sentinel</title></Head>
+      <Head>
+        <title>{repo ? `${repo} status` : 'Status'} — Sentinel</title>
+        {/* This page does not use Layout, which is what normally loads the dashboard styles */}
+        <link rel="stylesheet" href={`${process.env.NEXT_PUBLIC_BASE_PATH || ''}/styles/globals.css`} />
+      </Head>
       <main style={{ maxWidth: 640, margin: '0 auto', padding: 'var(--space-4, 24px)' }}>
         <h1 style={{ marginBottom: 4 }}>{repo || 'Status'}</h1>
 
