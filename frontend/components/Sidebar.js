@@ -1,13 +1,13 @@
 import Link from 'next/link'
 import I from './Icons'
+import { Logo } from './landing/kit'
 
 export function Sidebar({ sections, activePath, user }) {
   return (
     <>
       <div className="sidebar-header">
-        <Link href="/dashboard" className="sidebar-logo">
-          {I.rocket}
-          <span>Sentinel</span>
+        <Link href="/dashboard" className="sidebar-logo" aria-label="Sentinel dashboard">
+          <Logo dark />
         </Link>
       </div>
       <nav className="sidebar-nav">
