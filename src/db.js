@@ -87,6 +87,15 @@ function runMigrations() {
     }
     db.prepare('INSERT INTO _schema_version (version) VALUES (5)').run();
   }
+
+  if (version < 6) {
+    // Tamper-evident audit log (docs/ADDONS.md §3). Columns stay NULL unless AUDIT_CHAIN=1.
+    for (const col of ['prev_hash', 'hash']) {
+      const exists = db.prepare(`SELECT COUNT(*) as c FROM pragma_table_info('audit_log') WHERE name = '${col}'`).get().c > 0;
+      if (!exists) db.exec(`ALTER TABLE audit_log ADD COLUMN ${col} TEXT`);
+    }
+    db.prepare('INSERT INTO _schema_version (version) VALUES (6)').run();
+  }
 }
 
 function initSchema() {

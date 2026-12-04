@@ -33,31 +33,12 @@ function isFailureState(state) {
   return state && (state.startsWith('FAILED') || state === 'ROLLED_BACK');
 }
 
+// Slack/Discord per app (and the legacy ALERT_WEBHOOK_URL when an app has none) live in alertService.
+// Fire and forget: an alert problem must never affect a deployment.
 function sendAlertWebhook(deployment) {
-  const webhookUrl = process.env.ALERT_WEBHOOK_URL;
-  if (!webhookUrl) return;
   try {
-    const https = require('https');
-    const body = JSON.stringify({
-      type: 'deployment_failed',
-      deployment_id: deployment.deployment_id,
-      repo_name: deployment.repo_name,
-      state: deployment.state,
-      failure_reason: deployment.failure_reason || '',
-      timestamp: new Date().toISOString(),
-    });
-    const url = new URL(webhookUrl);
-    const opts = {
-      hostname: url.hostname,
-      port: url.port || 443,
-      path: url.pathname,
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'Content-Length': body.length },
-    };
-    const req = https.request(opts, () => {});
-    req.on('error', () => {});
-    req.write(body);
-    req.end();
+    const res = require('./alertService').sendDeploymentAlert(deployment);
+    if (res && typeof res.catch === 'function') res.catch(() => {});
   } catch {}
 }
 

@@ -49,6 +49,7 @@ class ApiClient {
   }
 
   post(path, body) { return this.request('POST', path, body) }
+  put(path, body) { return this.request('PUT', path, body) }
   patch(path, body) { return this.request('PATCH', path, body) }
   delete(path) { return this.request('DELETE', path) }
 
@@ -108,6 +109,43 @@ class ApiClient {
   getGithubRepos() { return this.get('/github/repos') }
   importGithubRepo(data) { return this.post('/apps/import', data) }
   disconnectGithub() { return this.post('/auth/github/disconnect') }
+
+  // ---- Safe rollout, Pre-flight Guard, Flight Recorder, alerts, security add-ons ----
+  getVersions(name) { return this.get(`/apps/${encodeURIComponent(name)}/versions`) }
+  createRollbackToken(name, depId) { return this.post(`/apps/${encodeURIComponent(name)}/deployments/${encodeURIComponent(depId)}/rollback-token`) }
+  // Public (no login): the rollback link page. GET only describes; POST performs the rollback.
+  describeRollbackLink(token) { return this.get(`/rollback-links/${encodeURIComponent(token)}`) }
+  performRollbackLink(token) { return this.post(`/rollback-links/${encodeURIComponent(token)}`) }
+  getPreflight(name, depId) { return this.get(`/apps/${encodeURIComponent(name)}/preflight/${encodeURIComponent(depId)}`) }
+  runPreflight(name) { return this.post(`/apps/${encodeURIComponent(name)}/preflight`) }
+  getRuntimeLogs(name, tail) { return this.get(`/apps/${encodeURIComponent(name)}/logs`, { tail }) }
+  listAutopsies(name) { return this.get(`/apps/${encodeURIComponent(name)}/autopsies`) }
+  getAutopsy(id) { return this.get(`/autopsies/${encodeURIComponent(id)}`) }
+  explainAutopsy(id) { return this.post(`/autopsies/${encodeURIComponent(id)}/explain`) }
+  getAlertSettings(name) { return this.get(`/apps/${encodeURIComponent(name)}/alerts`) }
+  saveAlertSettings(name, data) { return this.put(`/apps/${encodeURIComponent(name)}/alerts`, data) }
+  sendTestAlert(name) { return this.post(`/apps/${encodeURIComponent(name)}/alerts/test`) }
+  getPublicStatus(name) { return this.get(`/status/${encodeURIComponent(name)}`) }
+  getQuarantine(name) { return this.get(`/apps/${encodeURIComponent(name)}/quarantine`) }
+  quarantineApp(name, reason) { return this.post(`/apps/${encodeURIComponent(name)}/quarantine`, reason ? { reason } : {}) }
+  releaseQuarantine(name) { return this.post(`/apps/${encodeURIComponent(name)}/quarantine/release`) }
+  startChaosDrill(name) { return this.post(`/apps/${encodeURIComponent(name)}/chaos`, { confirm: true }) }
+  getChaosDrill(name, id) { return this.get(`/apps/${encodeURIComponent(name)}/chaos/${encodeURIComponent(id)}`) }
+  verifyAuditLog(head) { return this.get('/audit-log/verify', { head }) }
+
+  // The evidence bundle needs the Authorization header, so a plain <a href> cannot download it.
+  async downloadQuarantineEvidence(name) {
+    const res = await fetch(`${API_BASE}/apps/${encodeURIComponent(name)}/quarantine/evidence`, { headers: this.getHeaders(), credentials: 'include' })
+    if (!res.ok) throw new Error(`Could not download the evidence (${res.status})`)
+    const url = URL.createObjectURL(await res.blob())
+    const a = document.createElement('a')
+    a.href = url
+    a.download = `quarantine-${name}.tar.gz`
+    document.body.appendChild(a)
+    a.click()
+    a.remove()
+    URL.revokeObjectURL(url)
+  }
 }
 
 const api = new ApiClient()

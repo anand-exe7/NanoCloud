@@ -342,7 +342,8 @@ function handleCrash(repoName, deploymentId, crashInfo) {
   try {
     const res = alertService.sendCrashAlert(saved);
     if (res && typeof res.then === 'function') {
-      res.then(() => { try { updateAutopsy(saved.id, { alert_sent: true }); } catch {} }).catch(() => {});
+      // The real alertService resolves { sent, failed }: only mark the alert as sent when something was delivered.
+      res.then((r) => { if (!r || r.sent > 0) try { updateAutopsy(saved.id, { alert_sent: true }); } catch {} }).catch(() => {});
     } else {
       saved = updateAutopsy(saved.id, { alert_sent: true });
     }

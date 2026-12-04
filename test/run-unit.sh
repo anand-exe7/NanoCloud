@@ -22,11 +22,15 @@ run node test/unit/chaos_api.test.js
 run node test/unit/versions_api.test.js
 run node test/unit/flightRecorder.test.js
 run node test/unit/failurePlaybooks.test.js
+run node test/unit/alerts.test.js
+run node test/unit/auditChain.test.js
+run node test/unit/crash_alert_e2e.test.js
 run bash test/unit/run_opts.test.sh
 run bash test/unit/pipeline_flow.test.sh
 run bash test/unit/quarantine_guards.test.sh
 run bash test/unit/preflight_stage.test.sh
 run bash test/unit/build.test.sh
+run bash test/unit/release.test.sh
 run bash test/unit/deploy_e2e.test.sh
 run node test/unit/quarantine_e2e.test.js
 run node test/unit/chaos_e2e.test.js

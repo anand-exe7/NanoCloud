@@ -31,4 +31,17 @@ router.get('/audit-log/stats', authMiddleware, requireRole('admin'), apiRateLimi
   }
 });
 
+// Tamper-evident audit log (AUDIT_CHAIN=1). Re-computes the whole hash chain.
+// Optional ?head=<hash> is a head hash the admin saved earlier; it also catches deleted newest rows.
+router.get('/audit-log/verify', authMiddleware, requireRole('admin'), apiRateLimiter, (req, res) => {
+  const auditChain = require('../services/auditChain');
+  if (!auditChain.enabled()) return res.json({ enabled: false, message: 'Audit chain is off. Set AUDIT_CHAIN=1 and AUDIT_CHAIN_KEY.' });
+  const head = typeof req.query.head === 'string' && /^[a-f0-9]{64}$/.test(req.query.head) ? req.query.head : undefined;
+  try {
+    res.json({ enabled: true, ...auditChain.verifyChain(head) });
+  } catch (err) {
+    res.status(500).json({ enabled: true, message: err.message });
+  }
+});
+
 module.exports = router;

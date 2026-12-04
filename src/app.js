@@ -24,6 +24,7 @@ const versionRoutes = require('./routes/versions');
 const quarantineRoutes = require('./routes/quarantine');
 const chaosRoutes = require('./routes/chaos');
 const flightRecorderRoutes = require('./routes/flightRecorder');
+const alertRoutes = require('./routes/alerts');
 
 const app = express();
 app.set('trust proxy', 1);
@@ -63,6 +64,7 @@ app.use('/', versionRoutes);
 app.use('/', quarantineRoutes);
 app.use('/', chaosRoutes);
 app.use('/', flightRecorderRoutes);
+app.use('/', alertRoutes);
 app.use('/', projectRoutes);
 app.use('/', envRoutes);
 app.use('/', streamRoutes);
@@ -93,8 +95,15 @@ app.get('/dashboard/settings', (req, res) => res.sendFile(path.join(frontendOut,
 app.get('/dashboard/teams', (req, res) => res.sendFile(path.join(frontendOut, 'dashboard/teams.html')));
 app.get('/dashboard/monitoring', (req, res) => res.sendFile(path.join(frontendOut, 'dashboard/monitoring.html')));
 
+app.get('/dashboard/apps/:name/autopsy', (req, res) => res.sendFile(path.join(frontendOut, 'dashboard/apps/[name]/autopsy.html')));
+
+// Public pages opened from alerts and links (no login needed: the data routes decide what is shown)
+app.get('/rollback/:token', (req, res) => res.sendFile(path.join(frontendOut, 'rollback/[token].html')));
+// Same URL as the JSON API in routes/alerts.js: that route hands browsers (Accept: text/html) over to this page.
+app.get('/status/:repoName', (req, res) => res.sendFile(path.join(frontendOut, 'status/[repoName].html')));
+
 // Admin pages
-app.get('/admin', (req, res) => res.sendFile(path.join(frontendOut, 'admin.html')));
+app.get('/admin',(req, res) => res.sendFile(path.join(frontendOut, 'admin.html')));
 app.get('/admin/users', (req, res) => res.sendFile(path.join(frontendOut, 'admin/users.html')));
 app.get('/admin/security', (req, res) => res.sendFile(path.join(frontendOut, 'admin/security.html')));
 app.get('/admin/audit', (req, res) => res.sendFile(path.join(frontendOut, 'admin/audit.html')));

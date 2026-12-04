@@ -37,7 +37,9 @@ export function StatusBadge({ status }) {
     stopped: 'secondary',
     unknown: 'default',
   }
-  return <Badge variant={map[s] || 'default'}>{status || 'Unknown'}</Badge>
+  // Any FAILED_* state (including FAILED_AT_PREFLIGHT, where the Guard blocked the deploy) is a failure.
+  const variant = map[s] || (s.startsWith('failed') ? 'danger' : s === 'rolled_back' ? 'warning' : 'default')
+  return <Badge variant={variant}>{status || 'Unknown'}</Badge>
 }
 
 export function PageHeader({ title, description, actions }) {
