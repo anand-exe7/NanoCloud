@@ -7,6 +7,8 @@ import { FlightPath, Guard, Rollout, Recorder } from '../components/landing/Feat
 import { Compare, Checklist, FinalCTA, Footer } from '../components/landing/Bottom'
 import { CrashProvider } from '../components/landing/Chaos'
 import { Airspace } from '../components/landing/Airspace'
+import { ScrollProgress, CursorRadar, VelocityMarquee, ControlTower } from '../components/landing/Extras'
+import { BootIntro, ClickBurst, Wordmark } from '../components/landing/Wow'
 
 export default function LandingPage() {
   const { user, loading } = useAuth()
@@ -27,6 +29,10 @@ export default function LandingPage() {
       </Head>
       <CrashProvider>
       <div className="min-h-screen bg-paper text-ink overflow-x-clip">
+        <BootIntro />
+        <ClickBurst />
+        <ScrollProgress />
+        <CursorRadar />
         <Nav />
         <main>
           <Hero />
@@ -38,7 +44,10 @@ export default function LandingPage() {
           <Recorder />
           <Compare />
           <Airspace />
+          <VelocityMarquee />
+          <ControlTower />
           <Checklist />
+          <Wordmark />
           <FinalCTA />
         </main>
         <Footer />

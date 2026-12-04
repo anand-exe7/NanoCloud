@@ -1,13 +1,16 @@
 // Live runtime logs of the running app: the last lines (GET /apps/:repo/logs), then a live stream
 // (GET /apps/:repo/logs/stream, Server-Sent Events). The server already redacts secrets from these lines.
 import { useState, useEffect, useRef } from 'react'
-import { Pause, Play, Eraser } from 'lucide-react'
+import { Pause, Play, Eraser, TriangleAlert } from 'lucide-react'
+import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { StatusBadge, LogBox } from '@/components/shell/parts'
 import api from '@/lib/api'
 
 const MAX_LINES = 1000
+// Docker's own errors when it is not running: shown as one plain message instead of a wall of repeats.
+const NO_DOCKER = /docker\.sock|docker daemon|Cannot connect to the Docker|failed to connect to the docker API/i
 
 export default function LogsTab({ repoName }) {
   const [lines, setLines] = useState([])
@@ -60,7 +63,13 @@ export default function LogsTab({ repoName }) {
       </CardHeader>
       <CardContent>
         {error && <p className="mb-2 text-sm text-muted-foreground">{error}</p>}
-        <LogBox ref={box} lines={lines} className="h-[28rem]" empty="No output yet. Lines appear here when the app prints something." />
+        {lines.length > 0 && lines.every(l => NO_DOCKER.test(l)) ? (
+          <Alert className="border-warning/30 bg-warning-soft">
+            <TriangleAlert className="text-warning" />
+            <AlertTitle>Docker is not running on this server</AlertTitle>
+            <AlertDescription>The app runs in a Docker container, so there are no live logs until Docker is started and the app is deployed again.</AlertDescription>
+          </Alert>
+        ) : <LogBox ref={box} lines={lines} className="h-[28rem]" empty="No output yet. Lines appear here when the app prints something." />}
       </CardContent>
     </Card>
   )
