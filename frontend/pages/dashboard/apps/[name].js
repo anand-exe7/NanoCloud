@@ -199,6 +199,9 @@ export default function AppDetailPage() {
             deployments.map(d => {
               const depId = d.deployment_id || d.id
               const depState = d.state || d.status || 'pending'
+              const durSec = d.created_at && d.updated_at ? Math.max(0, Math.round((new Date(d.updated_at) - new Date(d.created_at)) / 1000)) : null
+              const sha = d.commit_hash || d.commit || ''
+              const shortSha = sha && sha !== 'HEAD' && sha !== 'initial-import' && sha !== 'rollback' ? sha.slice(0, 7) : sha
               return (
               <Link
                 key={depId}
@@ -206,15 +209,25 @@ export default function AppDetailPage() {
                 className="app-card"
                 style={{ marginBottom: 'var(--space-2)' }}
               >
-                <div className="app-card-info" style={{ flex: 1 }}>
-                  <div style={{ display: 'flex', gap: 'var(--space-2)', alignItems: 'center' }}>
+                <div className="app-card-info" style={{ flex: 1, display: 'grid', gap: 4 }}>
+                  <div style={{ display: 'flex', gap: 'var(--space-2)', alignItems: 'center', flexWrap: 'wrap' }}>
                     <StatusBadge status={depState} />
+                    {d.active && <span className="badge badge-success">LIVE</span>}
                     <span className="text-mono">{d.branch || 'main'}</span>
-                    <span className="text-mono text-xs">{(d.commit_hash || d.commit || '').slice(0, 7)}</span>
+                    {shortSha && <span className="badge badge-default text-mono">{shortSha}</span>}
+                    {d.pusher && <span className="text-xs text-muted">by <strong>{d.pusher}</strong></span>}
+                    {d.target_deployment_id && <span className="text-xs text-muted">→ restored <code className="text-mono">{d.target_deployment_id}</code></span>}
                   </div>
-                  <div className="text-xs text-muted">{d.created_at ? formatDate(d.created_at) : ''}</div>
+                  <div className="text-xs text-muted" style={{ display: 'flex', gap: 'var(--space-3)', flexWrap: 'wrap' }}>
+                    <code className="text-mono">{depId}</code>
+                    <span>{d.created_at ? formatDate(d.created_at) : ''}</span>
+                    {durSec !== null && <span>{durSec}s</span>}
+                  </div>
+                  {d.failure_reason && (
+                    <div className="text-xs" style={{ color: 'var(--red, #ef4444)' }}>Reason: {d.failure_reason}</div>
+                  )}
                 </div>
-                {can('app.deploy', decodedName) && depState === 'SUCCESS' && (
+                {can('app.deploy', decodedName) && depState === 'SUCCESS' && !d.active && (
                   <button className="btn btn-ghost btn-sm" onClick={(e) => { e.preventDefault(); rollback(depId) }}>
                     Rollback
                   </button>

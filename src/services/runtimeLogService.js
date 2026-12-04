@@ -39,18 +39,24 @@ function clampTail(tail) {
   return Math.min(n, MAX_TAIL);
 }
 
-/** Last `tail` lines of the running app's container logs (`docker logs --tail`). Returns string[]. */
+function formatDockerTimestamp(line) {
+  // Docker --timestamps prefixes lines with RFC3339Nano: "2026-12-04T21:41:07.123456789Z msg"
+  const m = /^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2}:\d{2})(?:\.\d+)?Z\s?(.*)$/.exec(line);
+  return m ? `[${m[1]} ${m[2]}] ${m[3]}` : line;
+}
+
+/** Last `tail` lines of the running app's container logs (`docker logs --timestamps --tail`). Returns string[]. */
 function getRecentLogs(repoName, tail = DEFAULT_TAIL) {
   if (!validateRepoName(repoName)) throw new Error('Invalid repository name');
   const n = clampTail(tail);
   const container = getContainerName(repoName);
-  const res = cp.spawnSync('docker', ['logs', '--tail', String(n), container], {
+  const res = cp.spawnSync('docker', ['logs', '--timestamps', '--tail', String(n), container], {
     timeout: 5000,
     maxBuffer: 2 * 1024 * 1024,
     encoding: 'utf8',
   });
   if (res.error || res.status !== 0) return [];
-  // docker logs writes container stdout to stdout and container stderr to stderr.
+  // docker logs writes container stdout to stdout and container stderr to stderr; sort by RFC3339 prefix to preserve chronological order.
   const splitLines = (s) => {
     if (!s) return [];
     const arr = s.replace(/\r\n/g, '\n').split('\n');
@@ -59,17 +65,23 @@ function getRecentLogs(repoName, tail = DEFAULT_TAIL) {
   };
   const lines = [...splitLines(res.stdout), ...splitLines(res.stderr)];
   if (lines.length === 0) return [];
-  return redactLines(lines.slice(-n), getAppSecretValues(repoName));
+  const isoPrefix = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}/;
+  if (lines.every((l) => isoPrefix.test(l))) {
+    lines.sort((a, b) => a.slice(0, 30).localeCompare(b.slice(0, 30)));
+  }
+  return redactLines(lines.slice(-n).map(formatDockerTimestamp), getAppSecretValues(repoName));
 }
 
 /**
- * Stream live container logs to an SSE response (`docker logs -f`).
+ * Stream live container logs to an SSE response (`docker logs -f --timestamps`).
  * Kills the child process when the client disconnects. Returns a stop() function.
  */
-function streamLogs(repoName, res) {
+function streamLogs(repoName, res, tail = 50) {
   if (!validateRepoName(repoName)) throw new Error('Invalid repository name');
   const container = getContainerName(repoName);
   const secrets = getAppSecretValues(repoName);
+  const parsedTail = parseInt(tail, 10);
+  const streamTail = Number.isFinite(parsedTail) && parsedTail >= 0 ? Math.min(parsedTail, MAX_TAIL) : 50;
 
   if (!res.headersSent) {
     res.writeHead(200, {
@@ -81,14 +93,14 @@ function streamLogs(repoName, res) {
   }
   res.write(`data: ${JSON.stringify({ type: 'connected', repo_name: repoName })}\n\n`);
 
-  const child = cp.spawn('docker', ['logs', '-f', '--tail', '50', container], {
+  const child = cp.spawn('docker', ['logs', '-f', '--timestamps', '--tail', String(streamTail), container], {
     stdio: ['ignore', 'pipe', 'pipe'],
   });
 
   let stopped = false;
   const emit = (line) => {
     if (stopped || res.writableEnded) return;
-    res.write(`data: ${JSON.stringify({ line: redactLine(line, secrets) })}\n\n`);
+    res.write(`data: ${JSON.stringify({ line: redactLine(formatDockerTimestamp(line), secrets) })}\n\n`);
   };
 
   function wireStream(stream) {

@@ -375,7 +375,13 @@ router.get('/apps/:repoName/deployments', authMiddleware, apiRateLimiter, (req, 
   if (!requireAppOwnership(repoName, req.user.id)) return res.status(404).json({ message: 'App not found' });
 
   const deployments = deploymentService.listByApp(repoName);
-  res.json(deployments);
+  let activeDepId = null;
+  try {
+    const activeImg = require('fs').readFileSync(require('path').join(config.REPOS_BASE_PATH, repoName, 'active_image.txt'), 'utf8').trim();
+    const idx = activeImg.indexOf(':');
+    if (idx !== -1) activeDepId = activeImg.slice(idx + 1);
+  } catch {}
+  res.json(deployments.map((d) => ({ ...d, active: Boolean(activeDepId && d.deployment_id === activeDepId) })));
 });
 
 // POST /apps/:repoName/deployments/:deploymentId/rollback — rollback to a specific deployment
@@ -411,6 +417,7 @@ router.post('/apps/:repoName/deployments/:deploymentId/rollback', authMiddleware
   });
 
   deployment.state = 'ROLLING_BACK';
+  deployment.target_deployment_id = deploymentId;
   deploymentService.create(deployment);
 
   const hostPort = appCfg.host_port || 3000;
