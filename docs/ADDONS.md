@@ -17,7 +17,7 @@ These are the extra features on top of the core platform. The core plan, per-per
 | 1 | Dependency CVE Gate | cyber | Vinoth | ~3 h | `GUARD_CVE=1` | built and tested; off by default |
 | 2 | Quarantine / incident mode | cyber | Vinoth (backend), Anand (button) | ~2 h | always available, owner/admin only | built and tested |
 | 3 | Tamper-evident audit log | cyber | Anand | ~2 h | `AUDIT_CHAIN=1` | skeleton only |
-| 4 | Failure Playbooks | explain | Mirudull | ~3 h | on with the autopsy | skeleton only |
+| 4 | Failure Playbooks | explain | Mirudull | ~3 h | on with the autopsy | built and tested (Mirudull); UI pending |
 | 5 | Env Drift Check | prevent | Vinoth | ~2 h | `GUARD_ENV_DRIFT=1` | built and tested; off by default |
 | 6 | Chaos Drill | prove | Vinoth (endpoint), Anand (button), uses Mirudull's autopsy | ~2 h | `CHAOS_DRILL=1` | backend built and tested; off by default |
 | 7 | AI Review | prevent | Vinoth (~4 h), Anand (~1 h card) | ~5 h | `AI_REVIEW=1` + `ANTHROPIC_API_KEY` | backend built and tested (not run against the live Claude API); off by default |
@@ -176,12 +176,13 @@ Cut order if time runs short: **3, then 2, then 7, then 1.** Keep 4, 5 and 6, wh
 - `detection_seconds` is when the drill first saw the app down. The platform's own detection time will come from the autopsy (`autopsy_id` is reserved for the Flight Recorder to fill in).
 - Safety: the server-wide switch `CHAOS_DRILL=1`; owner or admin only; the API requires `{ "confirm": true }`; refused when the app is quarantined, a deploy or rollback is in progress (stale ones are ignored), another drill is running (409) or the cooldown has not passed (429, `CHAOS_COOLDOWN_SECONDS`, default 600).
 - API: `POST /apps/:repo/chaos` (202, returns `poll` URL), `GET /apps/:repo/chaos/:drillId` (poll it). Statuses: `killed`, `down`, `recovered`, `not_recovered`, `abandoned`. Records live in `repos/<app>/chaos/<drillId>.json`.
-- Hook for Mirudull: `chaosService.activeDrill(repoName)` returns the drill in progress (or null); the Flight Recorder can call it to mark its autopsy `drill: true`.
+- **Integrated with the Flight Recorder** (Mirudull's `handleCrash` calls `chaosService.activeDrill()`): a crash during a drill is recorded with `drill: true`, reason `exit_code` and `oom_killed: false` (`docker kill` exits 137, which is not an out-of-memory kill), gets **no** Failure Playbook suggestions and **no** AI root-cause call (the crash was intentional), and the drill record's `autopsy_id` points at its autopsy (`chaosService.linkAutopsy`). Recovery is then done by the Flight Recorder's own rollback, so after a drill the app is normally on its **previous version**: the confirm dialog must say so.
 
 **Files (done)**
 - `src/services/chaosService.js`, `src/routes/chaos.js` (mounted in `src/app.js`), `.env.example`.
 - Tests: `chaos_service.test.js` (fake docker, scripted platform), `chaos_api.test.js`, `chaos_e2e.test.js` (real container: kill, platform restart, and the safety-net restore).
-- Still for Anand: `frontend/components/chaos/ChaosDrillButton.js`, and labelling drill alerts "DRILL" in `alertService`. Still for Mirudull: honour `activeDrill()` in `flightRecorder.js`.
+- Still for Anand: `frontend/components/chaos/ChaosDrillButton.js`, and labelling drill alerts "DRILL" in `alertService`.
+- Test of the hand-off: `chaos_flight_recorder.test.js`.
 
 ---
 
@@ -235,4 +236,6 @@ Cut order if time runs short: **3, then 2, then 7, then 1.** Keep 4, 5 and 6, wh
 | `CHAOS_DRILL=1` | 6 | Enable the chaos drill endpoint |
 | `AI_REVIEW=1` | 7 | Enable AI review |
 | `ANTHROPIC_API_KEY` | 7 | Server-side key for the Claude API |
-| `AI_REVIEW_MODEL` | 7 | Model used for the review |
+| `AI_REVIEW_MODEL` | 7 | Model used for the AI Review (default `claude-opus-5-5`) |
+| `AI_ROOT_CAUSE` | 4 (bonus) | Mirudull's optional Claude explanation on a crash autopsy (default off) |
+| `AI_ROOT_CAUSE_MODEL` | 4 (bonus) | Model for that explanation (default `claude-haiku-4-5-20251001`). Separate from `AI_REVIEW_MODEL` so the two features never share a setting |

@@ -52,16 +52,21 @@ check "control: rollback works for an app that is not quarantined" "$RC" "0"
 grep -q '^run ' "$DOCKER_LOG" && ok "control: rollback started a container" || bad "control: rollback did not run a container"
 
 # ---- monitor.sh ----
-run_monitor() { # runs monitor.sh for ~1.2s, then stops it
+run_monitor() { # $1 = expect-checks|expect-idle. Runs monitor.sh, then stops it.
   fresh_scripts
   (cd "$TMP/scripts" && env "${RUN_ENV[@]}" bash ./monitor.sh app http://localhost:8080/health >/dev/null 2>&1) &
   local pid=$!
-  /bin/sleep 1.2; pkill -P "$pid" 2>/dev/null; kill "$pid" 2>/dev/null; wait "$pid" 2>/dev/null
+  if [ "${1:-}" = "expect-checks" ]; then
+    for _ in $(seq 1 50); do [ -s "$CURL_LOG" ] && break; /bin/sleep 0.1; done   # up to 5s for the first health check
+  else
+    /bin/sleep 1.5   # idle case: it must stay quiet for a while
+  fi
+  pkill -P "$pid" 2>/dev/null; kill "$pid" 2>/dev/null; wait "$pid" 2>/dev/null
 }
 echo "app" > "$REPOS/app/active_container.txt"
-quarantine; run_monitor
+quarantine; run_monitor expect-idle
 check "monitor makes no health checks while the app is quarantined" "$(wc -l < "$CURL_LOG" | tr -d ' ')" "0"
-unquarantine; run_monitor
+unquarantine; run_monitor expect-checks
 [ "$(wc -l < "$CURL_LOG" | tr -d ' ')" -gt 0 ] && ok "control: monitor health-checks an app that is not quarantined" || bad "control: monitor made no health checks"
 
 # ---- start-monitors.sh ----
@@ -70,7 +75,12 @@ fresh_scripts
 printf '#!/bin/bash\necho "monitor-started $1" >> "$STUB_LOG"\n' > "$TMP/scripts/monitor.sh"; chmod +x "$TMP/scripts/monitor.sh"
 rm -f "$REPOS"/*/.monitor.pid; quarantine
 (cd "$TMP/scripts" && env "${RUN_ENV[@]}" bash ./start-monitors.sh >/dev/null 2>&1) &
-SPID=$!; /bin/sleep 1.0; pkill -P "$SPID" 2>/dev/null; kill "$SPID" 2>/dev/null; wait "$SPID" 2>/dev/null
+SPID=$!
+# wait (up to 5s) for the normal app's monitor to start, then give the loop a little longer so a wrongly
+# started quarantined monitor would also show up; a fixed sleep was flaky on a busy machine
+for _ in $(seq 1 50); do grep -q "monitor-started other" "$STUB_LOG" 2>/dev/null && break; /bin/sleep 0.1; done
+/bin/sleep 0.5
+pkill -P "$SPID" 2>/dev/null; kill "$SPID" 2>/dev/null; wait "$SPID" 2>/dev/null
 grep -q "monitor-started other" "$STUB_LOG" && ok "supervisor starts a monitor for a normal app" || bad "supervisor did not start the normal app's monitor"
 grep -q "monitor-started app" "$STUB_LOG" && bad "supervisor started a monitor for the quarantined app" || ok "supervisor does not start a monitor for the quarantined app"
 

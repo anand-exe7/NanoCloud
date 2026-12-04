@@ -12,6 +12,7 @@ const appConfigService = require('./appConfigService');
 const deploymentService = require('./deploymentService');
 const monitoringService = require('./monitoringService');
 const pipelineService = require('./pipelineService');
+const chaosService = require('./chaosService');
 const runtimeLogService = require('./runtimeLogService');
 const safeRollout = require('./safeRollout');
 const alertService = require('./alertService');
@@ -248,7 +249,8 @@ function findRollbackTarget(repoName, badDeploymentId) {
  */
 async function explainWithAI(autopsy) {
   if (process.env.AI_ROOT_CAUSE !== '1' || !process.env.ANTHROPIC_API_KEY || !autopsy) return null;
-  const model = process.env.AI_REVIEW_MODEL || 'claude-haiku-4-5-20251001';
+  // its own setting: AI_REVIEW_MODEL belongs to the separate AI Review feature (different default model)
+  const model = process.env.AI_ROOT_CAUSE_MODEL || 'claude-haiku-4-5-20251001';
   const logs = Array.isArray(autopsy.log_tail) ? autopsy.log_tail.slice(-60).join('\n').slice(0, 8000) : '';
   const files = Array.isArray(autopsy.commit?.changed_files) ? autopsy.commit.changed_files.join(', ') : '';
   const prompt = [
@@ -284,15 +286,23 @@ async function explainWithAI(autopsy) {
  * capture -> save -> trigger rollback -> alertService.sendCrashAlert(autopsy).
  */
 function handleCrash(repoName, deploymentId, crashInfo) {
-  const info = crashInfo || detectCrash(repoName);
+  let info = crashInfo || detectCrash(repoName);
   if (!info) return null;
 
+  // Chaos Drill (add-on 6): a crash while a drill is running is the drill's own `docker kill`. Mark it as a
+  // drill and do not call it an out-of-memory kill: `docker kill` also exits with 137.
+  let activeDrill = null;
+  try { activeDrill = chaosService.activeDrill(repoName); } catch {}
+  if (activeDrill && !info.drill) info = { ...info, drill: true, reason: 'exit_code', oom_killed: false };
+
   const autopsy = captureAutopsy(repoName, deploymentId, info);
-  // Failure Playbooks (Add-on 4) may still be a stub; never block crash recovery.
-  try {
-    const suggestions = failurePlaybooks.diagnose(autopsy);
-    if (Array.isArray(suggestions)) autopsy.suggestions = suggestions;
-  } catch {}
+  // Failure Playbooks: an intentional drill crash has nothing to diagnose. Never block crash recovery.
+  if (!autopsy.drill) {
+    try {
+      const suggestions = failurePlaybooks.diagnose(autopsy);
+      if (Array.isArray(suggestions)) autopsy.suggestions = suggestions;
+    } catch {}
+  }
 
   const target = findRollbackTarget(repoName, autopsy.deployment_id);
   if (target) {
@@ -301,6 +311,7 @@ function handleCrash(repoName, deploymentId, crashInfo) {
   }
 
   let saved = saveAutopsy(autopsy);
+  if (activeDrill) { try { chaosService.linkAutopsy(repoName, activeDrill.drill_id, saved.id); } catch {} }
 
   if (target) {
     const appCfg = appConfigService.getAppConfig(repoName) || {};
@@ -339,7 +350,7 @@ function handleCrash(repoName, deploymentId, crashInfo) {
     logger.log(repoName, 'WARN', saved.deployment_id || '-', `Crash alert skipped: ${err.message}`);
   }
 
-  if (process.env.AI_ROOT_CAUSE === '1' && process.env.ANTHROPIC_API_KEY) {
+  if (process.env.AI_ROOT_CAUSE === '1' && process.env.ANTHROPIC_API_KEY && !saved.drill) {
     explainWithAI(saved).then((summary) => {
       if (summary) try { updateAutopsy(saved.id, { ai_root_cause: summary }); } catch {}
     }).catch(() => {});

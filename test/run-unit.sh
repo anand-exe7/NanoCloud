@@ -17,6 +17,7 @@ run node test/unit/safeRollout.test.js
 run node test/unit/quarantine_service.test.js
 run node test/unit/quarantine_api.test.js
 run node test/unit/chaos_service.test.js
+run node test/unit/chaos_flight_recorder.test.js
 run node test/unit/chaos_api.test.js
 run node test/unit/versions_api.test.js
 run node test/unit/flightRecorder.test.js
