@@ -163,6 +163,8 @@ function quarantine(repoName, { reason, user } = {}) {
     const alertService = require('./alertService');
     if (typeof alertService.sendQuarantineAlert === 'function') alertService.sendQuarantineAlert({ repoName, reason: cleanReason, evidence_dir: evidenceRel });
   } catch { /* alerts are best effort */ }
+  // A quarantined app must not stay reachable from the internet through a public tunnel.
+  try { require('./tunnelService').stop(repoName, { reason: 'App quarantined' }).catch(() => {}); } catch { /* no tunnel */ }
 
   return { quarantined_at: quarantinedAt, evidence_dir: evidenceRel, container, contained, evidence, steps };
 }

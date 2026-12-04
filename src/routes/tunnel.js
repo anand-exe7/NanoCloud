@@ -1,0 +1,32 @@
+// Public URL through a Cloudflare quick tunnel (docs/ROADMAP_ROUND2.md, step 5).
+//
+//   GET  /apps/:repoName/tunnel   status, public URL, cloudflared installed or not       (app.view)
+//   POST /apps/:repoName/tunnel   { enabled: true, hours? } starts it, { enabled: false } stops it   (app.manage)
+
+const express = require('express');
+const { apiRateLimiter } = require('../middleware/rateLimiter');
+const tunnelService = require('../services/tunnelService');
+
+const router = express.Router();
+const STATUS = { INVALID: 400, UNAVAILABLE: 409, NO_TARGET: 409, QUARANTINED: 409, FAILED: 502 };
+
+router.get('/apps/:repoName/tunnel', apiRateLimiter, async (req, res) => {
+  try { res.json(await tunnelService.status(req.params.repoName)); } catch (err) {
+    res.status(STATUS[err.code] || 500).json({ message: err.message });
+  }
+});
+
+router.post('/apps/:repoName/tunnel', apiRateLimiter, async (req, res) => {
+  const body = req.body || {};
+  if (typeof body.enabled !== 'boolean') return res.status(400).json({ message: 'enabled must be true or false' });
+  try {
+    const out = body.enabled
+      ? await tunnelService.start(req.params.repoName, { hours: body.hours, user: req.user })
+      : await tunnelService.stop(req.params.repoName, { user: req.user });
+    res.json(out);
+  } catch (err) {
+    res.status(STATUS[err.code] || 500).json({ message: err.message });
+  }
+});
+
+module.exports = router;

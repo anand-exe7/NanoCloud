@@ -49,6 +49,7 @@ let server;
 
 function shutdown(signal) {
   console.log(`Received ${signal}, shutting down gracefully...`);
+  try { require('./src/services/tunnelService').stopAllForShutdown(); } catch { /* none running */ }
   server.close(() => {
     console.log('Server closed');
     process.exit(0);
@@ -101,6 +102,7 @@ seedAdmin().then(() => {
   setInterval(cleanupStaleDeployments, 300000);
   // Canary rollouts in progress (also after a restart): probe, widen, promote or abort.
   require('./src/services/canaryService').startWatcher();
+  require('./src/services/tunnelService').startAll().catch(() => {});
 
   server = app.listen(config.PORT, (err) => {
     if (err) {

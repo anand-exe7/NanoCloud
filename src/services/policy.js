@@ -107,6 +107,7 @@ const TABLE = [
   ['GET', '/apps/:repoName/logs/stream', app('app.view', { sse: true })],
   ['GET', '/apps/:repoName/autopsies', app('app.view')],
   ['GET', '/apps/:repoName/alerts', app('app.view')],
+  ['GET', '/apps/:repoName/tunnel', app('app.view')],
   ['GET', '/autopsies/:id', { perm: 'app.view', app: repoOfAutopsy }],
   ['GET', '/deployments/:deploymentId', { perm: 'app.view', app: repoOfDeployment('deploymentId') }],
   ['GET', '/deployments/:deploymentId/logs', { perm: 'app.view', app: repoOfDeployment('deploymentId') }],
@@ -137,6 +138,7 @@ const TABLE = [
   ['DELETE', '/apps/:repoName/domains/:id', app('app.manage')],
   ['PUT', '/apps/:repoName/alerts', app('app.manage')],
   ['POST', '/apps/:repoName/alerts/test', app('app.manage')],
+  ['POST', '/apps/:repoName/tunnel', app('app.manage')],
 
   // ---- app: full control (owner, or the developer who created the app) -------------------------------------------
   ['DELETE', '/apps/:repoName', app('app.admin')],
