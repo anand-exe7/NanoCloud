@@ -290,4 +290,16 @@ async function scanDependencies(sourceDir, options = {}) {
   }
 }
 
-module.exports = { scanDependencies, parsePackageLock, parseRequirements, compareVersions };
+/**
+ * Merge a scanDependencies() result into a Pre-flight Guard report (mutates and returns it).
+ * Adds the findings, recomputes `passed`, and records a `dependencies` summary.
+ */
+function mergeIntoReport(report, dep) {
+  report.blocking.push(...dep.blocking);
+  report.warnings.push(...dep.warnings);
+  report.passed = report.blocking.length === 0;
+  report.dependencies = { checked: dep.checked, vulnerable: dep.vulnerable, skipped: dep.skipped };
+  return report;
+}
+
+module.exports = { scanDependencies, mergeIntoReport, parsePackageLock, parseRequirements, compareVersions };

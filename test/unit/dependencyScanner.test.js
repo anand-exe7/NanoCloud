@@ -4,7 +4,7 @@ const fs = require('fs');
 const http = require('http');
 const os = require('os');
 const path = require('path');
-const { scanDependencies, parsePackageLock, parseRequirements, compareVersions } = require('../../src/services/dependencyScanner');
+const { scanDependencies, mergeIntoReport, parsePackageLock, parseRequirements, compareVersions } = require('../../src/services/dependencyScanner');
 
 const tests = [];
 const t = (name, fn) => tests.push([name, fn]);
@@ -99,6 +99,15 @@ t('compareVersions', () => {
   assert.strictEqual(compareVersions('4.17.21', '4.17.15'), 1);
   assert.strictEqual(compareVersions('1.2.0', '1.10.0'), -1);
   assert.strictEqual(compareVersions('2.0', '2.0.0'), 0);
+});
+
+t('mergeIntoReport adds findings, recomputes passed and records the summary', () => {
+  const report = { passed: true, blocking: [], warnings: [{ rule: 'x' }] };
+  mergeIntoReport(report, { blocking: [{ rule: 'vulnerable-dependency' }], warnings: [{ rule: 'y' }], checked: 5, vulnerable: 2, skipped: null });
+  assert.deepStrictEqual([report.passed, report.blocking.length, report.warnings.length], [false, 1, 2]);
+  assert.deepStrictEqual(report.dependencies, { checked: 5, vulnerable: 2, skipped: null });
+  const clean = mergeIntoReport({ passed: true, blocking: [], warnings: [] }, { blocking: [], warnings: [], checked: 3, vulnerable: 0, skipped: null });
+  assert.strictEqual(clean.passed, true);
 });
 
 // ---- scanning ----

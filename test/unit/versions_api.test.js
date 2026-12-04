@@ -134,6 +134,38 @@ t('preflight dry-run: 404 without source, scans when present', async () => {
   assert.deepStrictEqual(r.body.blocking.map((f) => f.rule), ['aws-access-key']);
   assert.ok(!JSON.stringify(r.body).includes('AKIA' + 'ABCDEFGHIJKLMNOP'));
 });
+t('preflight dry-run with GUARD_CVE=1 includes dependency findings; an unreachable OSV still answers 200', async () => {
+  const http = require('http');
+  const osv = http.createServer((req, res) => {
+    let body = '';
+    req.on('data', (c) => (body += c));
+    req.on('end', () => {
+      res.setHeader('Content-Type', 'application/json');
+      if (req.url === '/v1/querybatch') return res.end(JSON.stringify({ results: JSON.parse(body).queries.map((q) => (q.package.name === 'lodash' ? { vulns: [{ id: 'GHSA-x' }] } : {})) }));
+      res.end(JSON.stringify({ database_specific: { severity: 'HIGH' }, affected: [{ package: { name: 'lodash', ecosystem: 'npm' }, ranges: [{ events: [{ fixed: '4.17.21' }] }] }] }));
+    });
+  });
+  await new Promise((r) => osv.listen(0, '127.0.0.1', r));
+  fs.writeFileSync(path.join(REPOS, 'myapp', 'source', 'package-lock.json'), JSON.stringify({ packages: { '': {}, 'node_modules/lodash': { version: '4.17.15' } } }));
+  try {
+    process.env.GUARD_CVE = '1';
+    process.env.OSV_API_URL = `http://127.0.0.1:${osv.address().port}`;
+    const r = await api('POST', '/apps/myapp/preflight');
+    assert.strictEqual(r.status, 200);
+    assert.ok(r.body.blocking.some((f) => f.rule === 'vulnerable-dependency' && f.package === 'lodash'), JSON.stringify(r.body.blocking));
+    assert.deepStrictEqual(r.body.dependencies, { checked: 1, vulnerable: 1, skipped: null });
+
+    process.env.OSV_API_URL = 'http://127.0.0.1:1';
+    const down = await api('POST', '/apps/myapp/preflight');
+    assert.strictEqual(down.status, 200);
+    assert.ok(down.body.dependencies.skipped.includes('OSV unreachable'));
+    assert.ok(!down.body.blocking.some((f) => f.rule === 'vulnerable-dependency'));
+  } finally {
+    delete process.env.GUARD_CVE;
+    delete process.env.OSV_API_URL;
+    osv.close();
+  }
+});
 t('existing endpoints still work (health)', async () => {
   const r = await api('GET', '/health', { auth: false });
   assert.strictEqual(r.status, 200);
