@@ -167,6 +167,22 @@ function runMigrations() {
     `);
     db.prepare('INSERT INTO _schema_version (version) VALUES (8)').run();
   }
+
+  if (version < 9) {
+    // Security audit scan (docs/ROADMAP_ROUND2.md, step 9): score and results of each scan.
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS audit_scans (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        at TEXT NOT NULL,
+        score INTEGER NOT NULL,
+        counts TEXT NOT NULL,
+        results TEXT NOT NULL,
+        run_by TEXT
+      );
+      CREATE INDEX IF NOT EXISTS idx_audit_scans_at ON audit_scans(at);
+    `);
+    db.prepare('INSERT INTO _schema_version (version) VALUES (9)').run();
+  }
 }
 
 function initSchema() {

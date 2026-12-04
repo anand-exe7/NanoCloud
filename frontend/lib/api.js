@@ -146,6 +146,9 @@ class ApiClient {
   getTrail(params) { return this.get('/trail', params) }
   exportTrail(params, format) { return this.download('/trail/export', { ...params, format }, `sentinel-trail.${format}`) }
   getKeys() { return this.get('/keys') }
+  runScan() { return this.post('/audit-scan') }
+  getLatestScan() { return this.get('/audit-scan/latest') }
+  getScanHistory() { return this.get('/audit-scan/history') }
   getNodeLogs(params) { return this.get('/nodelogs', params) }
   getNodeLogSummary() { return this.get('/nodelogs/summary') }
   collectNodeLogs() { return this.post('/nodelogs/collect') }

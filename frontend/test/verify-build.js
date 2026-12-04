@@ -54,6 +54,7 @@ assert(exists('admin/members.html'), 'out/admin/members.html exists (members, ro
 assert(exists('admin/trail.html'), 'out/admin/trail.html exists (activity trail)')
 assert(exists('admin/keys.html'), 'out/admin/keys.html exists (key manager)')
 assert(exists('admin/nodelogs.html'), 'out/admin/nodelogs.html exists (node logs)')
+assert(exists('admin/audit-scan.html'), 'out/admin/audit-scan.html exists (security audit)')
 assert(exists('invite/[token].html'), 'out/invite/[token].html exists (invite sign-up page)')
 assert(exists('tailwind.css'), 'out/tailwind.css exists')
 assert(exists('styles/globals.css'), 'out/styles/globals.css exists')

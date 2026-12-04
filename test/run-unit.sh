@@ -37,6 +37,7 @@ run node test/unit/trail_api.test.js
 run node test/unit/keys_api.test.js
 run node test/unit/tunnel_api.test.js
 run node test/unit/nodelogs.test.js
+run node test/unit/audit_scan.test.js
 run bash test/unit/run_opts.test.sh
 run bash test/unit/pipeline_flow.test.sh
 run bash test/unit/quarantine_guards.test.sh

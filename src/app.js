@@ -87,6 +87,7 @@ app.use('/', require('./routes/trail'));
 app.use('/', require('./routes/keys'));
 app.use('/', require('./routes/tunnel'));
 app.use('/', require('./routes/nodeLogs'));
+app.use('/', require('./routes/auditScan'));
 app.use('/', userRoutes);
 app.use('/', apiDocsRoutes);
 
@@ -128,6 +129,7 @@ app.get('/admin/audit', (req, res) => res.sendFile(path.join(frontendOut, 'admin
 app.get('/admin/trail', (req, res) => res.sendFile(path.join(frontendOut, 'admin/trail.html')));
 app.get('/admin/keys', (req, res) => res.sendFile(path.join(frontendOut, 'admin/keys.html')));
 app.get('/admin/nodelogs', (req, res) => res.sendFile(path.join(frontendOut, 'admin/nodelogs.html')));
+app.get('/admin/audit-scan', (req, res) => res.sendFile(path.join(frontendOut, 'admin/audit-scan.html')));
 
 // Auth pages
 app.get('/login', (req, res) => res.sendFile(path.join(frontendOut, 'login.html')));
