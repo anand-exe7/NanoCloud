@@ -52,11 +52,15 @@ else
     git clone "$REPO_URL" "$PATH_DIR" || { update_state "FAILED_AT_CLONE"; exit 1; }
 
     cd "$PATH_DIR" || { update_state "FAILED_AT_CLONE"; exit 1; }
+    if [ -n "$BRANCH" ]; then
+        git checkout "$BRANCH" 2>/dev/null || git checkout -b "$BRANCH" "origin/$BRANCH" || { update_state "FAILED_AT_CLONE"; exit 1; }
+    fi
     if [ "$HAS_VALID_HASH" = true ]; then
         git checkout "$COMMIT_HASH" || { update_state "FAILED_AT_CLONE"; exit 1; }
     fi
 fi
 
-update_state "CLONED"
-log_info "Clone/pull completed successfully"
+RESOLVED_SHA=$(git rev-parse HEAD 2>/dev/null || echo "")
+update_state "CLONED" "" "$RESOLVED_SHA"
+log_info "Clone/pull completed successfully (${RESOLVED_SHA:0:7})"
 exit 0

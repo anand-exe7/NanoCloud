@@ -33,7 +33,7 @@ router.get('/deployments', authMiddleware, apiRateLimiter, (req, res) => {
 
 router.patch('/deployments/:deploymentId/state', authMiddleware, apiRateLimiter, (req, res) => {
   const { deploymentId } = req.params;
-  const { state, failure_reason } = req.body;
+  const { state, failure_reason, commit_hash } = req.body;
 
   if (!validateDeploymentId(deploymentId)) {
     return res.status(400).json({ message: 'Invalid deployment ID' });
@@ -45,12 +45,14 @@ router.patch('/deployments/:deploymentId/state', authMiddleware, apiRateLimiter,
     });
   }
 
+  const validHash = typeof commit_hash === 'string' && /^[a-f0-9]{4,40}$/i.test(commit_hash) ? commit_hash : null;
+
   const apiKey = req.headers['x-api-key'];
   if (!apiKey || apiKey !== config.SENTINEL_API_KEY) {
     return res.status(403).json({ message: 'Only pipeline API key can update deployment state' });
   }
 
-  const deployment = deploymentService.updateState(deploymentId, state, failure_reason || null);
+  const deployment = deploymentService.updateState(deploymentId, state, failure_reason || null, validHash);
   if (!deployment) {
     return res.status(404).json({ message: 'Deployment not found' });
   }

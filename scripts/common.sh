@@ -54,26 +54,21 @@ find_free_port() {
 }
 
 _build_json() {
+  local s="$1" r="${2:-}" c="${3:-}"
   if command -v jq >/dev/null 2>&1; then
-    if [ -n "${2:-}" ]; then
-      jq -n --arg s "$1" --arg r "$2" '{state: $s, failure_reason: $r}' 2>/dev/null
-    else
-      jq -n --arg s "$1" '{state: $s}' 2>/dev/null
-    fi
+    jq -n --arg s "$s" --arg r "$r" --arg c "$c" \
+      '{state: $s} + (if $r != "" then {failure_reason: $r} else {} end) + (if $c != "" then {commit_hash: $c} else {} end)' 2>/dev/null
   elif command -v python3 >/dev/null 2>&1; then
-    if [ -n "${2:-}" ]; then
-      STATE="$1" REASON="$2" python3 -c "import os,json,sys; sys.stdout.write(json.dumps({'state':os.environ['STATE'],'failure_reason':os.environ['REASON']}))" 2>/dev/null
-    else
-      STATE="$1" python3 -c "import os,json,sys; sys.stdout.write(json.dumps({'state':os.environ['STATE']}))" 2>/dev/null
-    fi
+    STATE="$s" REASON="$r" COMMIT="$c" python3 -c "import os,json,sys; d={'state':os.environ['STATE']}; (os.environ['REASON'] and d.update(failure_reason=os.environ['REASON'])); (os.environ['COMMIT'] and d.update(commit_hash=os.environ['COMMIT'])); sys.stdout.write(json.dumps(d))" 2>/dev/null
   fi
 }
 
 update_state() {
   state="$1"
   failure_reason="${2:-}"
+  commit_hash="${3:-}"
   if [ -n "${BACKEND_URL:-}" ] && [ -n "${SENTINEL_API_KEY:-}" ] && [ -n "${DEPLOYMENT_ID:-}" ]; then
-    json_data=$(_build_json "$state" "$failure_reason")
+    json_data=$(_build_json "$state" "$failure_reason" "$commit_hash")
     if [ -z "$json_data" ]; then
       log_error "Failed to build JSON payload for update_state"
       return

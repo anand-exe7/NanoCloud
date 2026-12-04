@@ -42,7 +42,7 @@ function sendAlertWebhook(deployment) {
   } catch {}
 }
 
-function updateState(deploymentId, newState, failureReason) {
+function updateState(deploymentId, newState, failureReason, commitHash) {
   const reposDir = config.REPOS_BASE_PATH;
   if (!fs.existsSync(reposDir)) return null;
   const repos = fs.readdirSync(reposDir);
@@ -54,6 +54,9 @@ function updateState(deploymentId, newState, failureReason) {
       deployment.updated_at = new Date().toISOString();
       if (failureReason !== undefined && failureReason !== null) {
         deployment.failure_reason = failureReason;
+      }
+      if (commitHash) {
+        deployment.commit_hash = commitHash;
       }
       fs.writeFileSync(deployPath, JSON.stringify(deployment, null, 2));
       logger.log(deployment.repo_name, 'INFO', deploymentId, `State updated to ${newState}${failureReason ? `: ${failureReason}` : ''}`);
