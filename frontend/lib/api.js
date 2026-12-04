@@ -49,6 +49,24 @@ class ApiClient {
   }
 
   post(path, body) { return this.request('POST', path, body) }
+
+  // Download a file from the API (sends the sign-in token, which a plain link cannot).
+  async download(path, params, fallbackName) {
+    let url = path
+    if (params) {
+      const qs = Object.entries(params).filter(([, v]) => v != null && v !== '').map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`).join('&')
+      if (qs) url += `?${qs}`
+    }
+    let res = await fetch(`${API_BASE}${url}`, { headers: this.getHeaders(), credentials: 'include' })
+    if (res.status === 401 && await this.refreshToken()) res = await fetch(`${API_BASE}${url}`, { headers: this.getHeaders(), credentials: 'include' })
+    if (!res.ok) { let m; try { m = (await res.json()).message } catch (e) {} throw new Error(m || `Download failed (${res.status})`) }
+    const blob = await res.blob()
+    const name = (/filename="([^"]+)"/.exec(res.headers.get('content-disposition') || '') || [])[1] || fallbackName
+    const a = document.createElement('a')
+    a.href = URL.createObjectURL(blob); a.download = name
+    document.body.appendChild(a); a.click(); a.remove()
+    setTimeout(() => URL.revokeObjectURL(a.href), 2000)
+  }
   put(path, body) { return this.request('PUT', path, body) }
   patch(path, body) { return this.request('PATCH', path, body) }
   delete(path) { return this.request('DELETE', path) }
@@ -125,6 +143,7 @@ class ApiClient {
   deleteAlert(id) { return this.delete(`/monitoring/alerts/${encodeURIComponent(id)}`) }
   getAuditLog(params) { return this.get('/audit-log', params) }
   getTrail(params) { return this.get('/trail', params) }
+  exportTrail(params, format) { return this.download('/trail/export', { ...params, format }, `sentinel-trail.${format}`) }
   getKeys() { return this.get('/keys') }
   rotateKeys() { return this.post('/keys/rotate', { confirm: true }) }
   listUsers(params) { return this.get('/users', params) }

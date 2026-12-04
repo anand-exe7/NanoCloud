@@ -148,6 +148,45 @@ t('GET /trail: developers and viewers are refused (and that refusal is itself re
   assert.strictEqual(det(added[0]).permission, 'trail.view');
 });
 
+t('filters: result, user, app and action narrow the trail; choices list users and apps', async () => {
+  const get = async (q) => (await (await call('GET', `/trail?${q}`, { as: people.olivia })).json());
+  const denied = await get('result=denied&limit=500');
+  assert.ok(denied.entries.length >= 3 && denied.entries.every((e) => e.result === 'denied'));
+  assert.strictEqual(denied.total, denied.entries.length);
+  const victor = await get('user=victor');
+  assert.ok(victor.entries.length >= 2 && victor.entries.every((e) => e.user === 'victor'));
+  const shop = await get('app=shop');
+  assert.ok(shop.entries.length >= 3 && shop.entries.every((e) => e.app === 'shop'));
+  const env = await get('action=%2Fenv');
+  assert.ok(env.entries.length >= 1 && env.entries.every((e) => e.action.includes('/env')));
+  const none = await get('action=%25');
+  assert.strictEqual(none.total, 0, 'a literal % is matched as text, not as a wildcard');
+  const today = new Date().toISOString().slice(0, 10);
+  assert.ok((await get(`from=${today}&to=${today}`)).total >= 5);
+  assert.strictEqual((await get('from=2999-01-01')).total, 0);
+  assert.ok(denied.choices.users.includes('victor') && denied.choices.apps.includes('shop'));
+});
+
+t('export: CSV with a header, the same filters, and spreadsheet formulas neutralised', async () => {
+  await call('POST', '/auth/login', { body: { username: '=HYPERLINK("http://x")', password: 'x' } });
+  const r = await call('GET', '/trail/export?format=csv&result=denied', { as: people.olivia });
+  assert.strictEqual(r.status, 200);
+  assert.match(r.headers.get('content-disposition'), /attachment; filename="sentinel-trail-\d{4}-\d{2}-\d{2}\.csv"/);
+  const text = await r.text();
+  const lines = text.trim().split('\r\n');
+  assert.strictEqual(lines[0], 'time_utc,user,action,app,result,ip,user_agent,details');
+  assert.ok(lines.slice(1).every((l) => l.includes('"denied"')));
+  assert.ok(text.includes(`"'=HYPERLINK(""http://x"")"`), 'formula is prefixed with a quote');
+  const json = await (await call('GET', '/trail/export?format=json&user=victor', { as: people.olivia })).json();
+  assert.ok(Array.isArray(json) && json.length >= 1 && json.every((e) => e.user === 'victor'));
+  assert.ok(rows().some((x) => x.action === 'trail.export'), 'the export itself is recorded');
+});
+
+t('export: refused for developers and viewers', async () => {
+  assert.strictEqual((await call('GET', '/trail/export', { as: people.dev })).status, 403);
+  assert.strictEqual((await call('GET', '/trail/export', { as: people.victor })).status, 403);
+});
+
 (async () => {
   addUser('olivia', 'owner');
   addUser('dev', 'developer');
