@@ -113,8 +113,18 @@ Rules for every add-on: it ships behind an environment switch that defaults to t
 ## 4. Build order and cut order
 
 1. Core first (Flight Recorder, frontend pages, alerts, VPS release). Add-ons only fit if the core lands early.
-2. Add-on build order: **3.1 Env Drift → 3.3 Chaos Drill → 3.4 Failure Playbooks → 3.2 CVE Gate → 3.5 AI Review → 3.6 Quarantine → 3.7 Audit log.**
-3. If time runs short, drop from the end of that list first (audit log, Quarantine, AI Review, CVE Gate).
+2. **Add-on build order, as confirmed by Vinoth:** 3.2 Dependency CVE Gate → 3.6 Quarantine → 3.7 Audit log → 3.4 Failure Playbooks → 3.1 Env Drift Check → 3.3 Chaos Drill → 3.5 AI Review. Each person builds their own items in this order.
+3. **Cut order if time runs short** (independent of the build order): audit log, then Quarantine, then AI Review, then CVE Gate. Keep Failure Playbooks, Env Drift Check and Chaos Drill, which carry the demo.
+
+| Add-on | Owner | Status |
+|---|---|---|
+| 3.2 Dependency CVE Gate | Vinoth | in progress (`feat/addon-cve-gate`) |
+| 3.6 Quarantine | Vinoth + Anand | not started |
+| 3.7 Tamper-evident audit log | Anand | not started |
+| 3.4 Failure Playbooks | Mirudull | not started |
+| 3.1 Env Drift Check | Vinoth | not started |
+| 3.3 Chaos Drill | Vinoth + Anand | not started (needs Mirudull's crash detection) |
+| 3.5 AI Review | Vinoth + Anand | not started |
 
 Add-on effort is about 18 person-hours on top of the core; the 16-hour plan only carries part of it.
 
@@ -146,7 +156,7 @@ Keep the previous tar and run `scripts/backup.sh`. Build the tar without `node_m
 
 ## 7. Open items
 
-- Confirm the final list of seven add-ons; edit section 3 if it differs.
+- ~~Confirm the final list of seven add-ons~~ — confirmed by Vinoth (section 4 has the agreed order).
 - Decide which add-ons are in scope given the core work (section 4).
 - Decide the `monitor.sh` change for Quarantine with Mirudull.
 - Decide whether AI Review ships on by default for the demo (recommended: off, enabled for the demo only).
