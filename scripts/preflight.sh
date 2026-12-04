@@ -44,6 +44,10 @@ REPORT_DIR="$REPOS_DIR/$REPO_NAME/preflight"   # NOT deployments/: listAll() par
 REPORT_FILE="$REPORT_DIR/$DEPLOYMENT_ID.json"
 mkdir -p "$REPORT_DIR"
 
+# Add-on 5 (Env Drift Check) compares what the code reads with the variables set for this deployment.
+# Only the path is passed; the CLI reads variable NAMES from it and never keeps the values.
+export GUARD_ENV_FILE="$REPOS_DIR/$REPO_NAME/.env.deployment"
+
 log_info "Pre-flight Guard ($GUARD_MODE): scanning $SOURCE_DIR"
 
 OUT_FILE=$(mktemp)

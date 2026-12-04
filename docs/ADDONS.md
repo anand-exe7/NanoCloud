@@ -18,7 +18,7 @@ These are the extra features on top of the core platform. The core plan, per-per
 | 2 | Quarantine / incident mode | cyber | Vinoth (backend), Anand (button) | ~2 h | always available, owner/admin only | built and tested |
 | 3 | Tamper-evident audit log | cyber | Anand | ~2 h | `AUDIT_CHAIN=1` | skeleton only |
 | 4 | Failure Playbooks | explain | Mirudull | ~3 h | on with the autopsy | skeleton only |
-| 5 | Env Drift Check | prevent | Vinoth | ~2 h | `GUARD_ENV_DRIFT=1` | skeleton only |
+| 5 | Env Drift Check | prevent | Vinoth | ~2 h | `GUARD_ENV_DRIFT=1` | built and tested; off by default |
 | 6 | Chaos Drill | prove | Vinoth (endpoint), Anand (button), uses Mirudull's autopsy | ~2 h | `CHAOS_DRILL=1` | skeleton only |
 | 7 | AI Review | prevent | Vinoth (~4 h), Anand (~1 h card) | ~5 h | `AI_REVIEW=1` + `ANTHROPIC_API_KEY` | skeleton only |
 
@@ -140,9 +140,18 @@ Cut order if time runs short: **3, then 2, then 7, then 1.** Keep 4, 5 and 6, wh
 
 **Limits:** dynamic reads like `process.env[name]` can't be resolved, and frameworks that inject variables can cause false alarms. It is advisory only.
 
-**Files**
-- New skeleton: `src/services/envDriftScanner.js`.
-- Existing files to edit later: `scripts/preflight-cli.js` (call it when `GUARD_ENV_DRIFT=1`, pass the variable names from `repos/<app>/.env.deployment`), `.env.example`, `frontend/components/preflight/PreflightReport.js`.
+**Notes from the build**
+- The variable names come from `repos/<app>/.env.deployment` (the file the webhook writes just before each deploy, which is what the container gets) in the pipeline, and straight from the database (names only, nothing decrypted) in the dry-run route. Variables set by Dockerfile `ENV` lines count as set.
+- Test files and folders (`test/`, `*.test.js`, `test_*.py`, `*_test.go`, ...), `node_modules` and build output are skipped. Symlinks are not followed.
+- A read is **optional** when the code gives it a default (`|| 'x'`, `??`, `.get(x, default)`) or treats absence as normal: `if (process.env.X)`, `!process.env.X`, `process.env.X ? a : b`, `process.env.X !== '0'`, or `const x = process.env.X; if (!x) ...` (also in Python and Go). This cut false alarms on Sentinel's own code from 6 to 0. It is a heuristic and stays advisory.
+- A name read with a default in one place but without one in another counts as required. Go's `os.Getenv` has no default mechanism, so it is treated as required; `os.LookupEnv` is optional.
+- Advisory only: it adds warnings and never changes `blocking` or `passed`, even in `block` mode.
+- The report gains `env_drift: { reads, missing: [names], skipped }`; each warning is `{ rule: 'missing-env-var', file, line, message, name }`.
+
+**Files (done)**
+- `src/services/envDriftScanner.js`, `scripts/preflight-cli.js`, `scripts/preflight.sh` (exports the env file path), `src/routes/versions.js` (dry-run route), `.env.example`.
+- Tests: `envDriftScanner.test.js` (18 cases), `env_drift_stage.test.js` (through `preflight.sh`), plus a dry-run route case in `versions_api.test.js`.
+- Still for Anand: the "[Add variable]" link in `frontend/components/preflight/PreflightReport.js` (use `warning.name` to prefill the env page).
 
 ---
 

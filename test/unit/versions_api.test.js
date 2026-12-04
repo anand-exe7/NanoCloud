@@ -166,6 +166,23 @@ t('preflight dry-run with GUARD_CVE=1 includes dependency findings; an unreachab
     osv.close();
   }
 });
+t('preflight dry-run with GUARD_ENV_DRIFT=1 flags only the variables the app does not have', async () => {
+  fs.writeFileSync(path.join(REPOS, 'myapp', 'source', 'server.js'), 'const a = process.env.DATABASE_URL;\nconst b = process.env.SESSION_SECRET;\n');
+  const { getDb } = require('../../src/db');
+  getDb().prepare("INSERT OR REPLACE INTO app_env_vars (repo_name, key, value_encrypted) VALUES ('myapp', 'SESSION_SECRET', 'not-a-real-ciphertext')").run();
+  try {
+    const off = await api('POST', '/apps/myapp/preflight');
+    assert.strictEqual(off.body.env_drift, undefined, 'off by default');
+    process.env.GUARD_ENV_DRIFT = '1';
+    const r = await api('POST', '/apps/myapp/preflight');
+    assert.strictEqual(r.status, 200);
+    assert.deepStrictEqual(r.body.env_drift.missing, ['DATABASE_URL']);
+    assert.ok(r.body.warnings.some((w) => w.rule === 'missing-env-var' && w.name === 'DATABASE_URL'));
+    assert.ok(!JSON.stringify(r.body).includes('not-a-real-ciphertext'));
+  } finally {
+    delete process.env.GUARD_ENV_DRIFT;
+  }
+});
 t('existing endpoints still work (health)', async () => {
   const r = await api('GET', '/health', { auth: false });
   assert.strictEqual(r.status, 200);

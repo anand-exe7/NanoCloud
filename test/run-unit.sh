@@ -9,6 +9,8 @@ run node test/unit/logRedaction.test.js
 run node test/unit/preflightGuard.test.js
 run node test/unit/dependencyScanner.test.js
 run node test/unit/cve_stage.test.js
+run node test/unit/envDriftScanner.test.js
+run node test/unit/env_drift_stage.test.js
 run node test/unit/safeRollout.test.js
 run node test/unit/quarantine_service.test.js
 run node test/unit/quarantine_api.test.js

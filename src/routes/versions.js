@@ -153,6 +153,12 @@ router.post('/apps/:repoName/preflight', authMiddleware, apiRateLimiter, async (
     const report = runPreflight(sourceDir);
     // Add-on 1, Dependency CVE Gate. The app-wide request timeout is 10 s, so use a shorter budget.
     if (process.env.GUARD_CVE === '1') mergeIntoReport(report, await scanDependencies(sourceDir, { budgetMs: 7000, timeoutMs: 3500 }));
+    // Add-on 5, Env Drift Check (advisory). Variable NAMES come straight from the DB; nothing is decrypted.
+    if (process.env.GUARD_ENV_DRIFT === '1') {
+      const envDrift = require('../services/envDriftScanner');
+      const names = require('../db').getDb().prepare('SELECT key FROM app_env_vars WHERE repo_name = ?').all(repoName).map((r) => r.key);
+      envDrift.mergeIntoReport(report, envDrift.scanEnvDrift(sourceDir, names));
+    }
     if (!res.headersSent) res.json(report);
   } catch (err) {
     if (!res.headersSent) res.status(500).json({ message: 'Pre-flight scan failed' });
