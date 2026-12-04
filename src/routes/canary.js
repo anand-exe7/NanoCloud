@@ -6,6 +6,7 @@
 //   POST /apps/:repoName/canary/promote    promote the new version now (app.deploy)
 //   POST /apps/:repoName/canary/abort      abort and keep the stable version (app.deploy)
 //   POST /apps/:repoName/canary/begin      called by scripts/deploy.sh with the pipeline API key only
+//   POST /apps/:repoName/bluegreen/switch  { to: 'blue' | 'green' } move all traffic instantly (app.deploy)
 
 const express = require('express');
 const fs = require('fs');
@@ -64,6 +65,10 @@ router.post('/apps/:repoName/canary/abort', authMiddleware, apiRateLimiter, asyn
 router.post('/apps/:repoName/canary/begin', authMiddleware, apiRateLimiter, async (req, res) => {
   if (req.user.id !== 0) return res.status(403).json({ message: 'Only the pipeline API key can start a canary' });
   try { res.status(201).json(await canaryService.begin(req.params.repoName, req.body, null)); } catch (err) { fail(res, err); }
+});
+
+router.post('/apps/:repoName/bluegreen/switch', authMiddleware, apiRateLimiter, async (req, res) => {
+  try { res.json(await canaryService.switchTraffic(req.params.repoName, (req.body || {}).to, req.user)); } catch (err) { fail(res, err); }
 });
 
 module.exports = router;

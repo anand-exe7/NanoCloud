@@ -31,6 +31,7 @@ run node test/unit/rbac_api.test.js
 run node test/unit/canary_traffic.test.js
 run node test/unit/canary_service.test.js
 run node test/unit/canary_api.test.js
+run node test/unit/bluegreen.test.js
 run bash test/unit/canary_scripts.test.sh
 run node test/unit/trail_api.test.js
 run node test/unit/keys_api.test.js

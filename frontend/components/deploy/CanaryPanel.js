@@ -20,6 +20,7 @@ const PRESETS = [
 const STEP_SECONDS = [[30, '30 seconds'], [60, '1 minute'], [120, '2 minutes'], [300, '5 minutes'], [600, '10 minutes']]
 const ERROR_LIMITS = [[0.01, '1%'], [0.05, '5%'], [0.1, '10%'], [0.2, '20%']]
 const ACTIVE = ['running', 'promoting', 'promote_failed']
+const HOLD_SECONDS = [[60, '1 minute'], [300, '5 minutes'], [900, '15 minutes'], [3600, '1 hour'], [14400, '4 hours']]
 
 const presetOf = (steps) => (PRESETS.find(p => JSON.stringify(p.steps) === JSON.stringify(steps)) || {}).id || 'custom'
 const mmss = (s) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`
@@ -46,6 +47,26 @@ function ProbeLine({ label, probe }) {
       <strong>{label}</strong>{' '}
       {w.probes === 0 ? <span className="text-muted">no checks yet in this step</span>
         : <span>{w.probes - w.failed} of {w.probes} health checks passed in this step{w.failed ? ` (${Math.round(w.error_rate * 100)}% failed)` : ''}</span>}
+    </div>
+  )
+}
+
+// Blue-green: the two versions side by side, the one serving traffic highlighted.
+function BlueGreenCards({ cur }) {
+  const box = (name, color, label, port, serving) => (
+    <div style={{ flex: '1 1 200px', border: `2px solid ${serving ? color : 'var(--border)'}`, borderRadius: 12, padding: 'var(--space-3)', background: serving ? `${color}14` : 'transparent' }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+        <strong style={{ color }}>{name}</strong>
+        {serving ? <Badge variant="success">Serving 100%</Badge> : <Badge variant="neutral">Warm, no traffic</Badge>}
+      </div>
+      <div className="text-sm" style={{ marginTop: 4 }}>{label}</div>
+      <div className="text-xs text-muted text-mono">port {port}</div>
+    </div>
+  )
+  return (
+    <div style={{ display: 'flex', gap: 'var(--space-3)', flexWrap: 'wrap' }}>
+      {box('Blue', '#2D5BFF', 'Old version (was running)', cur.stable.port, cur.serving === 'blue')}
+      {box('Green', '#13804A', 'New version (this deployment)', cur.canary.port, cur.serving === 'green')}
     </div>
   )
 }
@@ -107,10 +128,16 @@ export default function CanaryPanel({ repoName }) {
     try {
       await api.setStrategy(repoName, {
         strategy: form.strategy, steps: form.steps, step_seconds: form.step_seconds, max_error_rate: form.max_error_rate,
+        bluegreen_hold_seconds: form.bluegreen_hold_seconds,
       })
       setDirty(false)
       await load()
-      setMsg({ text: form.strategy === 'canary' ? 'Saved. The next deployment will start as a canary.' : 'Saved. Deployments replace the running version directly.', err: false })
+      setMsg({
+        text: form.strategy === 'canary' ? 'Saved. The next deployment will start as a canary.'
+          : form.strategy === 'bluegreen' ? 'Saved. The next deployment starts as green next to the running (blue) version.'
+            : 'Saved. Deployments replace the running version directly.',
+        err: false,
+      })
     } catch (e) { setMsg({ text: e.message, err: true }) } finally { setBusy('') }
   }
 
@@ -118,6 +145,7 @@ export default function CanaryPanel({ repoName }) {
     setBusy(kind); setMsg({ text: '', err: false })
     try {
       if (kind === 'promote') await api.promoteCanary(repoName)
+      else if (kind === 'blue' || kind === 'green') await api.switchBlueGreen(repoName, kind)
       else await api.abortCanary(repoName, reason.trim() || undefined)
       setConfirm(null); setReason('')
       await load()
@@ -132,13 +160,32 @@ export default function CanaryPanel({ repoName }) {
         <div style={{ display: 'grid', gap: 'var(--space-3)' }}>
           <div>
             {[['standard', 'Standard', 'The new version replaces the running one once it is healthy.'],
-              ['canary', 'Canary', 'The new version starts with a small share of traffic and grows step by step. If it fails its health checks it is removed and the old version keeps serving.']].map(([id, name, help]) => (
+              ['canary', 'Canary', 'The new version starts with a small share of traffic and grows step by step. If it fails its health checks it is removed and the old version keeps serving.'],
+              ['bluegreen', 'Blue-green', 'The new version (green) starts next to the running one (blue) and takes all traffic at once. Blue stays warm, so switching back is instant. If green fails its health checks, traffic goes back to blue by itself.']].map(([id, name, help]) => (
               <label key={id} style={{ display: 'flex', gap: 'var(--space-2)', alignItems: 'flex-start', padding: '6px 0' }}>
                 <input type="radio" name="strategy" checked={form.strategy === id} disabled={!canManage} onChange={() => setF({ strategy: id })} />
                 <span><strong>{name}</strong><br /><span className="text-xs text-muted">{help}</span></span>
               </label>
             ))}
           </div>
+
+          {form.strategy === 'bluegreen' && (
+            <div style={{ display: 'grid', gap: 'var(--space-3)' }}>
+              <div className="form-group">
+                <label className="form-label">Keep blue warm (instant switch back) for</label>
+                <select className="form-input" disabled={!canManage} value={form.bluegreen_hold_seconds} onChange={e => setF({ bluegreen_hold_seconds: Number(e.target.value) })}>
+                  {!HOLD_SECONDS.some(([v]) => v === form.bluegreen_hold_seconds) && <option value={form.bluegreen_hold_seconds}>{form.bluegreen_hold_seconds} seconds</option>}
+                  {HOLD_SECONDS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+                </select>
+                <p className="text-xs text-muted">After that, if green stayed healthy, it becomes the running version with no downtime and blue is removed.</p>
+              </div>
+              {!ready.ok && (
+                <p className="text-sm" style={{ color: 'var(--warning, #b7791f)', margin: 0 }}>
+                  Blue-green cannot run for this app yet, so deployments will be standard until it can. {ready.reason}
+                </p>
+              )}
+            </div>
+          )}
 
           {form.strategy === 'canary' && (
             <div style={{ display: 'grid', gap: 'var(--space-3)' }}>
@@ -184,9 +231,18 @@ export default function CanaryPanel({ repoName }) {
       {cur && (
         <Card title="Latest rollout" actions={outcomeBadge(cur.status)}>
           <div style={{ display: 'grid', gap: 'var(--space-3)' }}>
-            <SplitBar weight={ACTIVE.includes(cur.status) ? cur.weight : (cur.status === 'promoted' ? 100 : 0)} />
+            {cur.mode === 'bluegreen' && ACTIVE.includes(cur.status)
+              ? <BlueGreenCards cur={cur} />
+              : <SplitBar weight={ACTIVE.includes(cur.status) ? cur.weight : (cur.status === 'promoted' ? 100 : 0)} />}
 
-            {cur.status === 'running' && (
+            {cur.status === 'running' && cur.mode === 'bluegreen' && (
+              <div className="text-sm">
+                {cur.serving === 'green'
+                  ? <>Green is serving. {left != null ? <>Blue stays warm for <strong>{mmss(left)}</strong> more; then green becomes final if it stays healthy.</> : 'Waiting for health checks.'}</>
+                  : <>Traffic is back on blue. Green keeps running so you can switch to it again, or abort to remove it.</>}
+              </div>
+            )}
+            {cur.status === 'running' && cur.mode !== 'bluegreen' && (
               <div className="text-sm">
                 Step <strong>{cur.step_index + 1}</strong> of {cur.steps.length} ({cur.steps.join('% → ')}%) ·{' '}
                 {left != null ? <>next step in <strong>{mmss(left)}</strong> if it stays healthy</> : 'waiting'}
@@ -200,15 +256,18 @@ export default function CanaryPanel({ repoName }) {
 
             {ACTIVE.includes(cur.status) && (
               <div style={{ display: 'grid', gap: 4 }}>
-                <ProbeLine label="New version:" probe={cur.canary} />
-                <ProbeLine label="Old version:" probe={cur.stable} />
+                <ProbeLine label={cur.mode === 'bluegreen' ? 'Green (new):' : 'New version:'} probe={cur.canary} />
+                <ProbeLine label={cur.mode === 'bluegreen' ? 'Blue (old):' : 'Old version:'} probe={cur.stable} />
               </div>
             )}
 
             {ACTIVE.includes(cur.status) && cur.status !== 'promoting' && (
               canDeploy ? (
                 <div style={{ display: 'flex', gap: 'var(--space-2)', flexWrap: 'wrap' }}>
-                  <button className="btn btn-primary" onClick={() => setConfirm('promote')} disabled={!!busy}>{cur.status === 'promote_failed' ? 'Promote again' : 'Promote now'}</button>
+                  {cur.mode === 'bluegreen' && cur.status === 'running' && (cur.serving === 'green'
+                    ? <button className="btn btn-outline" onClick={() => act('blue')} disabled={!!busy}>{busy === 'blue' ? 'Switching…' : 'Switch back to blue (instant)'}</button>
+                    : <button className="btn btn-outline" onClick={() => act('green')} disabled={!!busy}>{busy === 'green' ? 'Switching…' : 'Switch to green'}</button>)}
+                  <button className="btn btn-primary" onClick={() => setConfirm('promote')} disabled={!!busy}>{cur.status === 'promote_failed' ? 'Promote again' : cur.mode === 'bluegreen' ? 'Make green final now' : 'Promote now'}</button>
                   {cur.status === 'running' && <button className="btn btn-danger" onClick={() => setConfirm('abort')} disabled={!!busy}>Abort</button>}
                 </div>
               ) : <p className="text-xs text-muted" style={{ margin: 0 }}>Only people who can deploy this app can promote or abort.</p>

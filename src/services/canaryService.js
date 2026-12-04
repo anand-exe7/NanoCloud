@@ -17,6 +17,12 @@
 // container is still running. It does NOT analyse real user requests: nginx access logs are not read. With little or no
 // traffic that is a limit, not a feature: the report says so.
 //
+// Blue-green (strategy "bluegreen") uses the same machinery with one difference: the new version ("green", on the
+// spare port) gets ALL traffic as soon as it is healthy, while the old version ("blue", the stable container) keeps
+// running, warm. switchTraffic() moves traffic between them instantly, in either direction. After the hold time
+// (bluegreen_hold_seconds) with green healthy and serving, green is promoted exactly like a canary (no downtime) and
+// blue is retired. If green fails its health checks while serving, traffic goes back to blue at once (abort).
+//
 // State lives in repos/<app>/canary/state.json (the current or last rollout) and history.json (the last 20).
 
 const fs = require('fs');
@@ -39,12 +45,14 @@ class CanaryError extends Error {
 }
 
 const DEFAULT_STRATEGY = {
-  strategy: 'standard',          // 'standard' | 'canary'
+  strategy: 'standard',          // 'standard' | 'canary' | 'bluegreen'
   steps: [10, 50, 100],          // percent of traffic sent to the new version at each step
   step_seconds: 120,             // how long each step must stay healthy before widening
   max_error_rate: 0.05,          // abort when more than 5% of the canary's probes fail (needs at least MIN_PROBES)
   max_consecutive_failures: 3,   // abort after this many failed probes in a row
+  bluegreen_hold_seconds: 300,   // blue-green: how long blue stays warm (instant switch back) before green is final
 };
+const STRATEGIES = ['standard', 'canary', 'bluegreen'];
 const MIN_PROBES = 3;
 const MAX_EVENTS = 60;
 const MAX_HISTORY = 20;
@@ -83,7 +91,7 @@ function validateStrategy(input) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) throw new CanaryError('INVALID', 'Body must be an object');
   const out = {};
   if (input.strategy !== undefined) {
-    if (!['standard', 'canary'].includes(input.strategy)) throw new CanaryError('INVALID', 'strategy must be "standard" or "canary"');
+    if (!STRATEGIES.includes(input.strategy)) throw new CanaryError('INVALID', 'strategy must be "standard", "canary" or "bluegreen"');
     out.strategy = input.strategy;
   }
   if (input.steps !== undefined) {
@@ -109,6 +117,11 @@ function validateStrategy(input) {
     const n = input.max_consecutive_failures;
     if (!Number.isInteger(n) || n < 1 || n > 20) throw new CanaryError('INVALID', 'max_consecutive_failures must be between 1 and 20');
     out.max_consecutive_failures = n;
+  }
+  if (input.bluegreen_hold_seconds !== undefined) {
+    const n = input.bluegreen_hold_seconds;
+    if (!Number.isInteger(n) || n < 30 || n > 86400) throw new CanaryError('INVALID', 'bluegreen_hold_seconds must be between 30 and 86400');
+    out.bluegreen_hold_seconds = n;
   }
   return out;
 }
@@ -153,8 +166,10 @@ function publicState(state) {
   const now = Date.now();
   const stepEnds = state.status === 'running' && state.step_started_at
     ? new Date(state.step_started_at).getTime() + state.step_seconds * 1000 : null;
+  const mode = state.mode || 'canary';
   return {
-    id: state.id, deployment_id: state.deployment_id, status: state.status, abort_reason: state.abort_reason || null,
+    id: state.id, mode, deployment_id: state.deployment_id, status: state.status, abort_reason: state.abort_reason || null,
+    serving: mode === 'bluegreen' ? (state.weight >= 100 ? 'green' : 'blue') : null,
     steps: state.steps, step_index: state.step_index, weight: state.weight, step_seconds: state.step_seconds,
     seconds_to_next_step: stepEnds ? Math.max(0, Math.round((stepEnds - now) / 1000)) : null,
     max_error_rate: state.max_error_rate, max_consecutive_failures: state.max_consecutive_failures,
@@ -162,7 +177,9 @@ function publicState(state) {
     canary: { port: state.canary_port, container: state.canary_container, window: windowStats(state.window.canary), total: windowStats(state.total.canary), consecutive_failures: state.consecutive_failures },
     stable: { port: state.stable_port, window: windowStats(state.window.stable), total: windowStats(state.total.stable) },
     events: state.events.slice(-30),
-    note: 'Judged by health probes of each version and whether the canary is still running, not by real user requests.',
+    note: mode === 'bluegreen'
+      ? 'Blue is the version that was running; green is the new one. Switching is instant (one nginx reload). Judged by health probes, not by real user requests.'
+      : 'Judged by health probes of each version and whether the canary is still running, not by real user requests.',
   };
 }
 
@@ -270,14 +287,18 @@ async function begin(repo, info, user) {
     }
 
     const strategy = getStrategy(repo);
+    const blueGreen = strategy.strategy === 'bluegreen';
+    const steps = blueGreen ? [100] : strategy.steps;
+    const stepSeconds = blueGreen ? strategy.bluegreen_hold_seconds : strategy.step_seconds;
     const now = new Date().toISOString();
     const state = {
-      id: `can_${Date.now().toString(36)}`, repo_name: repo, deployment_id: i.deployment_id, image: i.image,
+      id: `${blueGreen ? 'bg' : 'can'}_${Date.now().toString(36)}`, mode: blueGreen ? 'bluegreen' : 'canary',
+      repo_name: repo, deployment_id: i.deployment_id, image: i.image,
       canary_container: i.canary_container, canary_port: i.canary_port, stable_port: i.stable_port,
       container_port: i.container_port, health_path: healthPath,
-      steps: strategy.steps, step_seconds: strategy.step_seconds, max_error_rate: strategy.max_error_rate,
+      steps, step_seconds: stepSeconds, max_error_rate: strategy.max_error_rate,
       max_consecutive_failures: strategy.max_consecutive_failures,
-      status: 'running', step_index: 0, weight: strategy.steps[0],
+      status: 'running', step_index: 0, weight: steps[0],
       started_at: now, step_started_at: now, last_tick_at: now, finished_at: null, abort_reason: null,
       consecutive_failures: 0,
       window: { canary: { ok: 0, fail: 0 }, stable: { ok: 0, fail: 0 } },
@@ -285,7 +306,9 @@ async function begin(repo, info, user) {
       started_by: user && user.username ? user.username : null,
       events: [],
     };
-    addEvent(state, 'started', `Canary started for ${i.deployment_id}: ${strategy.steps.join('% → ')}%, ${strategy.step_seconds}s per step`);
+    addEvent(state, 'started', blueGreen
+      ? `Blue-green started for ${i.deployment_id}: green (new) is healthy; blue (old) stays warm for ${stepSeconds}s`
+      : `Canary started for ${i.deployment_id}: ${steps.join('% → ')}%, ${stepSeconds}s per step`);
     saveState(repo, state);
 
     try {
@@ -294,9 +317,9 @@ async function begin(repo, info, user) {
       await finish(repo, state, 'aborted', `Could not send traffic to the canary: ${err.message}`, { user });
       throw new CanaryError('NO_CANARY', `Could not send traffic to the canary: ${err.message}`);
     }
-    addEvent(state, 'weight', `${state.weight}% of traffic now goes to the new version`);
+    addEvent(state, 'weight', blueGreen ? 'All traffic switched to green (new). Blue (old) is still running for an instant switch back.' : `${state.weight}% of traffic now goes to the new version`);
     saveState(repo, state);
-    audit(user, 'canary.start', repo, { deployment_id: i.deployment_id, steps: state.steps });
+    audit(user, blueGreen ? 'bluegreen.start' : 'canary.start', repo, { deployment_id: i.deployment_id, steps: state.steps });
     logger.log(repo, 'INFO', i.deployment_id, `Canary started: ${state.steps.join('% → ')}%`);
     return publicState(state);
   } finally {
@@ -390,6 +413,37 @@ async function promoteLocked(repo, state, user) {
   return publicState(state);
 }
 
+/**
+ * Blue-green: send all traffic to `to` ('blue' = the old version, 'green' = the new one). Instant: one nginx reload.
+ * Switching to green starts the hold time again.
+ */
+async function switchTraffic(repo, to, user) {
+  checkRepo(repo);
+  if (!['blue', 'green'].includes(to)) throw new CanaryError('INVALID', 'to must be "blue" or "green"');
+  if (busy.has(repo)) throw new CanaryError('BUSY', 'A rollout action is in progress for this app');
+  busy.add(repo);
+  try {
+    const state = readState(repo);
+    if (!state || state.status !== 'running' || state.mode !== 'bluegreen') throw new CanaryError('NOT_RUNNING', 'There is no blue-green rollout running for this app');
+    const weight = to === 'green' ? 100 : 0;
+    if (state.weight === weight) return publicState(state);
+    await ops.applyWeights(state, weight);
+    state.weight = weight;
+    const nowIso = new Date().toISOString();
+    if (to === 'green') { state.step_started_at = nowIso; state.window = { canary: { ok: 0, fail: 0 }, stable: { ok: 0, fail: 0 } }; }
+    const by = user && user.username ? ` by ${user.username}` : '';
+    addEvent(state, 'switch', to === 'blue'
+      ? `Switched back to blue (old)${by}. Green keeps running so you can switch again.`
+      : `Switched to green (new)${by}. Blue stays warm for ${state.step_seconds}s.`);
+    saveState(repo, state);
+    audit(user, 'bluegreen.switch', repo, { deployment_id: state.deployment_id, to });
+    logger.log(repo, 'INFO', state.deployment_id, `Blue-green: traffic on ${to}`);
+    return publicState(state);
+  } finally {
+    busy.delete(repo);
+  }
+}
+
 // ---- the control loop -------------------------------------------------------------------------------------------
 
 function bump(window, ok) { if (ok) window.ok++; else window.fail++; }
@@ -428,6 +482,11 @@ async function tick(repo, nowMs = Date.now()) {
       return await abortFromTick(repo, state, `${Math.round(w.error_rate * 100)}% of the new version's health checks failed (limit ${Math.round(state.max_error_rate * 1000) / 10}%)`);
     }
 
+    // Blue-green, traffic switched back to blue: keep watching green, but never make it final from here.
+    if (state.mode === 'bluegreen' && state.weight < 100) {
+      saveState(repo, state);
+      return publicState(state);
+    }
     const stepAge = nowMs - new Date(state.step_started_at).getTime();
     if (stepAge < state.step_seconds * 1000 || w.probes < MIN_PROBES) {
       saveState(repo, state);
@@ -497,6 +556,6 @@ function getStatus(repo) {
 module.exports = {
   CanaryError, DEFAULT_STRATEGY, MIN_PROBES,
   getStrategy, setStrategy, validateStrategy, getStatus,
-  begin, abort, promote, tick, tickAll, startWatcher, stopWatcher,
+  begin, abort, promote, switchTraffic, tick, tickAll, startWatcher, stopWatcher, STRATEGIES,
   setOps, publicState, readState,
 };

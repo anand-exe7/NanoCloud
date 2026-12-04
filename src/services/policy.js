@@ -156,6 +156,7 @@ const TABLE = [
   ['GET', '/apps/:repoName/canary', app('app.view')],
   ['POST', '/apps/:repoName/canary/promote', app('app.deploy')],
   ['POST', '/apps/:repoName/canary/abort', app('app.deploy')],
+  ['POST', '/apps/:repoName/bluegreen/switch', app('app.deploy')],
   ['POST', '/apps/:repoName/canary/begin', app('app.admin')],   // pipeline key only (checked in the route)
 
   // ---- who can reach an app ---------------------------------------------------------------------------------------

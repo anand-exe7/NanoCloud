@@ -81,6 +81,7 @@ class ApiClient {
   setStrategy(name, data) { return this.put(`/apps/${encodeURIComponent(name)}/strategy`, data) }
   promoteCanary(name) { return this.post(`/apps/${encodeURIComponent(name)}/canary/promote`) }
   abortCanary(name, reason) { return this.post(`/apps/${encodeURIComponent(name)}/canary/abort`, reason ? { reason } : {}) }
+  switchBlueGreen(name, to) { return this.post(`/apps/${encodeURIComponent(name)}/bluegreen/switch`, { to }) }
 
   // ---- Roles, organization, members, invites ----
   getOrg() { return this.get('/orgs/me') }

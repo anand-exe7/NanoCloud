@@ -40,7 +40,8 @@ log_info "Current image tag: $IMAGE_TAG"
 # Exit codes: 21 = canary started (the pipeline stops here), 20 = the canary was not healthy (stable untouched).
 DEPLOY_STRATEGY="standard"
 if [ -f "$REPO_DIR/strategy.txt" ]; then DEPLOY_STRATEGY=$(tr -d '[:space:]' < "$REPO_DIR/strategy.txt"); fi
-if [ "$DEPLOY_STRATEGY" = "canary" ] && [ "${CANARY_PROMOTE:-0}" != "1" ] && [ -f "$ACTIVE_CONTAINER_FILE" ]; then
+# "bluegreen" uses the same hand-over: the new version starts next to the old one; Sentinel moves all traffic to it.
+if { [ "$DEPLOY_STRATEGY" = "canary" ] || [ "$DEPLOY_STRATEGY" = "bluegreen" ]; } && [ "${CANARY_PROMOTE:-0}" != "1" ] && [ -f "$ACTIVE_CONTAINER_FILE" ]; then
     LIVE_CONTAINER=$(cat "$ACTIVE_CONTAINER_FILE")
     LIVE_RUNNING=$(docker inspect -f '{{.State.Running}}' "$LIVE_CONTAINER" 2>/dev/null || echo "false")
     NGINX_CONF=$(cat "$REPO_DIR/nginx_conf.txt" 2>/dev/null || echo "")
