@@ -9,12 +9,15 @@
 //   GUARD_CVE=1        add-on 1: check dependencies against OSV
 //   GUARD_ENV_DRIFT=1  add-on 5: warn about environment variables the code needs but the app lacks
 //                      (names are read from the file named by GUARD_ENV_FILE; values are never read)
+//   AI_REVIEW=1        add-on 7: Claude reviews the change (needs ANTHROPIC_API_KEY). Advisory; only runs
+//                      when the Guard found nothing blocking, so nothing is sent if a secret was found
 
 const fs = require('fs');
 const path = require('path');
 const { runPreflight } = require('../src/services/preflightGuard');
 const { scanDependencies, mergeIntoReport: mergeDependencies } = require('../src/services/dependencyScanner');
 const { scanEnvDrift, readEnvFileNames, mergeIntoReport: mergeEnvDrift } = require('../src/services/envDriftScanner');
+const { reviewDiff, mergeIntoReport: mergeAiReview } = require('../src/services/aiReview');
 
 const [sourceDir, reportPath, mode = 'warn'] = process.argv.slice(2);
 
@@ -35,6 +38,15 @@ async function main() {
     mergeEnvDrift(report, scanEnvDrift(sourceDir, readEnvFileNames(process.env.GUARD_ENV_FILE || '')));
   }
 
+  // Add-on 7, AI Review. Advisory and fail-open; never throws. Nothing is sent when the Guard found a blocker.
+  if (process.env.AI_REVIEW === '1') {
+    if (report.blocking.length > 0) {
+      mergeAiReview(report, { status: 'skipped', reason: 'the Pre-flight Guard found blocking issues; nothing was sent', generated_at: new Date().toISOString() });
+    } else {
+      mergeAiReview(report, await reviewDiff(sourceDir, { appDir: process.env.GUARD_APP_DIR, deploymentId: process.env.GUARD_DEPLOYMENT_ID }));
+    }
+  }
+
   fs.mkdirSync(path.dirname(reportPath), { recursive: true });
   fs.writeFileSync(reportPath, JSON.stringify(report, null, 2));
 
@@ -46,6 +58,14 @@ async function main() {
   const deps = report.dependencies ? `; dependencies: ${report.dependencies.checked} checked, ${report.dependencies.vulnerable} vulnerable` : '';
   const drift = report.env_drift ? `; env drift: ${report.env_drift.missing.length} missing` : '';
   console.log(`[GUARD] scanned ${report.scanned_files} files: ${report.blocking.length} blocking, ${report.warnings.length} warnings${report.truncated ? ' (scan truncated)' : ''}${deps}${drift}`);
+
+  if (report.ai_review) {
+    const r = report.ai_review;
+    // AI text is untrusted and may be long: log it on one line each, as plain text
+    const oneLine = (s) => String(s || '').replace(/\s+/g, ' ').slice(0, 300);
+    for (const f of r.findings || []) console.log(`[GUARD] ai-review ${f.severity} ${f.file}${f.line ? `:${f.line}` : ''} ${oneLine(f.issue)} -> ${oneLine(f.fix)}`);
+    console.log(`[GUARD] ai review: ${r.status}${r.reason ? ` (${r.reason})` : ''}${r.status === 'ok' ? `: ${(r.findings || []).length} findings, ${r.files_reviewed} files, ${r.model}${r.cached ? ', cached' : ''}` : ''} (advisory)`);
+  }
 
   return !report.passed && mode === 'block' ? 3 : 0;
 }

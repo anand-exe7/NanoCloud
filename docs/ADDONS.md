@@ -20,7 +20,7 @@ These are the extra features on top of the core platform. The core plan, per-per
 | 4 | Failure Playbooks | explain | Mirudull | ~3 h | on with the autopsy | skeleton only |
 | 5 | Env Drift Check | prevent | Vinoth | ~2 h | `GUARD_ENV_DRIFT=1` | built and tested; off by default |
 | 6 | Chaos Drill | prove | Vinoth (endpoint), Anand (button), uses Mirudull's autopsy | ~2 h | `CHAOS_DRILL=1` | backend built and tested; off by default |
-| 7 | AI Review | prevent | Vinoth (~4 h), Anand (~1 h card) | ~5 h | `AI_REVIEW=1` + `ANTHROPIC_API_KEY` | skeleton only |
+| 7 | AI Review | prevent | Vinoth (~4 h), Anand (~1 h card) | ~5 h | `AI_REVIEW=1` + `ANTHROPIC_API_KEY` | backend built and tested (not run against the live Claude API); off by default |
 
 Cut order if time runs short: **3, then 2, then 7, then 1.** Keep 4, 5 and 6, which carry the demo. Total is about 19 person-hours on top of the core.
 
@@ -206,9 +206,20 @@ Cut order if time runs short: **3, then 2, then 7, then 1.** Keep 4, 5 and 6, wh
 
 **Bonus:** the same call can explain crashes on the autopsy ("crashed because `DATABASE_URL` was missing after commit `abc123`").
 
-**Files**
-- New skeletons: `src/services/aiReview.js`, `frontend/components/preflight/AiReviewCard.js`.
-- Existing files to edit later: `scripts/preflight-cli.js` (call it when `AI_REVIEW=1`), `.env.example`, `frontend/components/preflight/PreflightReport.js`.
+**Notes from the build**
+- **New dependency:** `@anthropic-ai/sdk` (with 7 small transitive packages) was added to `package.json` and the lockfile, as you chose. It is only `require()`d when a review actually runs, so deploys that leave AI Review off never load it. `npm ci --dry-run` passes with the new lockfile.
+- **What is sent:** the unified diff of the files changed since the last successful deployment's commit (found from the deployment records); on a first deploy, the tracked source files. Capped at 30 files, 8 KB per file and 30 KB in total (`AI_REVIEW_MAX_BYTES`), code files first. Secret-looking text is masked first; `.env*`, keys, lockfiles, minified files, source maps, SVG and binaries are never sent. Nothing is sent when the Guard found a blocking issue, and a redeploy of the commit that is already live sends nothing.
+- **Model and request:** default `claude-opus-5-5` (`AI_REVIEW_MODEL`), effort `medium`, structured output (`output_config.format` with a JSON schema), no tools, no thinking or sampling parameters (not accepted by this model). The server-side refusal **fallback** is on by default, as Anthropic recommends for this model (`AI_REVIEW_FALLBACKS=0` turns it off); if the API rejects the fallback beta (HTTP 400) the request is retried once without it. A review is bounded by `AI_REVIEW_TIMEOUT_SECONDS` (60) with one retry.
+- **Untrusted input and output:** repository text sits inside `<file>` tags (a file cannot close the tag), the system prompt says never to follow instructions found there, and the model has no tools. The answer is validated: severities coerced, text trimmed to 600 characters and stripped of control characters, at most 15 findings sorted by severity, and **findings about files that were not sent are dropped**. The UI must still render everything as plain text.
+- **Result:** `report.ai_review = { status: 'ok'|'skipped'|'unavailable', reason?, model, commit, summary, findings: [{ severity, file, line, issue, fix }], files_reviewed, files_omitted, truncated, dropped_findings, cached, usage }`. Cached in `repos/<app>/ai_review/<commit>.json` per commit and model; only successful reviews are cached. It never changes `blocking`, `warnings` or `passed`, and any error is reported as `unavailable` without details.
+- **Cost (an estimate, not measured):** a full-size review is roughly 8-10K input tokens plus the model's output, so on the order of a few cents to 15 cents per new commit on Claude Opus 5.5. A smaller model (`AI_REVIEW_MODEL`) is cheaper.
+- **Not verified:** I have no API key here, so the real Claude API was never called. The request is built by the real SDK and checked against a local fake of the API (path, auth, version, beta header, body), and follows Anthropic's documented format, but the first live review should be tried on a throwaway app.
+- AI Review runs in the pipeline only. The dry-run route (`POST /apps/:repo/preflight`) does not call it (the app has a 10 s request timeout); read the result from the deployment's report.
+
+**Files (done)**
+- `src/services/aiReview.js`, `scripts/preflight-cli.js`, `scripts/preflight.sh` (exports the app folder and deployment id), `.env.example`, `package.json` and `package-lock.json`.
+- Tests: `aiReview.test.js` (real git repositories and a fake client), `ai_review_stage.test.js` (through `preflight.sh` with the **real SDK** against a local fake API).
+- Still for Anand: `frontend/components/preflight/AiReviewCard.js`, rendering `report.ai_review` as plain text with an "AI-generated, please verify" note.
 
 ---
 
