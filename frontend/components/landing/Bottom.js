@@ -3,6 +3,7 @@ import { useState, useEffect, useRef } from 'react'
 import { motion, useInView } from 'framer-motion'
 import { Check, Minus, FileCode2, Plug, HeartPulse, UserX, ArrowUpRight, Copy } from 'lucide-react'
 import { Reveal, SectionHead, RepoLauncher, Logo, ease } from './kit'
+import { NamedCompare } from './Story'
 
 /* ─────────────────────────  Compare  ───────────────────────── */
 
@@ -18,10 +19,10 @@ const ROWS = [
 
 export function Compare() {
   return (
-    <section className="relative py-28 md:py-40 bg-paper">
+    <section id="compare" className="relative py-28 md:py-40 bg-paper">
       <div className="max-w-[1320px] mx-auto px-5 md:px-8">
         <SectionHead
-          code="§ 05"
+          code="§ 07"
           label="Why Sentinel"
           title={<>Others tell you it broke. Sentinel tells you <span className="underline decoration-signal decoration-[6px] underline-offset-[10px]">why</span>, and fixes it.</>}
         />
@@ -53,6 +54,7 @@ export function Compare() {
             ))}
           </div>
         </Reveal>
+        <NamedCompare />
       </div>
     </section>
   )
@@ -199,7 +201,7 @@ export function FromTerminal() {
       <div className="max-w-[1320px] mx-auto px-5 md:px-8 grid lg:grid-cols-[0.85fr_1.15fr] gap-16 items-center">
         <div>
           <SectionHead
-            code="§ 08"
+            code="§ 11"
             label="From your terminal"
             title={<>One command to start. <span className="text-signal">One to ship.</span></>}
             kicker="The sentinel-cloud CLI starts Sentinel in Docker with its data kept in volumes, then deploys any GitHub repo, tails logs, sets secrets and rolls back without opening the dashboard. Try it: pick a command on the right."
@@ -237,7 +239,7 @@ export function Checklist() {
       <div className="max-w-[1320px] mx-auto px-5 md:px-8 grid lg:grid-cols-[0.9fr_1.1fr] gap-16 items-start">
         <div className="lg:sticky lg:top-28">
           <SectionHead
-            code="§ 09"
+            code="§ 12"
             label="Pre-flight checklist"
             title={<>Four boxes to tick. Then you&apos;re cleared.</>}
             kicker="That's everything your app needs to fly on Sentinel. No config files, no YAML, no buildpacks to learn."

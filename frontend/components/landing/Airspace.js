@@ -466,7 +466,7 @@ export function Airspace() {
       <div className="max-w-[1320px] mx-auto px-5 md:px-8">
         <SectionHead
           dark
-          code="§ 06"
+          code="§ 08"
           label="Airspace"
           title={<>Your cloud. <span className="text-signal">Guarded</span> at the gate.</>}
           kicker="Every push flies through the Pre-flight Guard before it reaches your server. Clean code lands with a blue-green swap. Leaked keys, root containers and known CVEs bounce off. If something still crashes, the black box records why and the last good version is back in seconds."

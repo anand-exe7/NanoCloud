@@ -68,7 +68,7 @@ function useWide() {
 function PathHead() {
   return (
     <SectionHead
-      code="§ 01"
+      code="§ 02"
       label="The flight path"
       title={<>From <span className="italic font-bold text-signal">git push</span> to live URL. Every step on the record.</>}
     />
@@ -224,7 +224,7 @@ export function Guard() {
       <div className="max-w-[1320px] mx-auto px-5 md:px-8 grid lg:grid-cols-2 gap-16 lg:gap-20 items-center">
         <div>
           <SectionHead
-            code="§ 02"
+            code="§ 03"
             label="Pre-flight Guard"
             title={<>Bad code doesn&apos;t get off the ground.</>}
             kicker="Before anything builds, Sentinel scans the commit for leaked keys, risky Dockerfiles, dependencies with known CVEs and variables the code needs but nobody set. Real problems stop the deploy. Smaller ones are flagged. Secret values are blanked out of every log."
@@ -330,7 +330,7 @@ export function Rollout() {
         </Reveal>
         <div className="order-1 lg:order-2">
           <SectionHead
-            code="§ 03"
+            code="§ 04"
             label="Safe Rollout"
             title={<>The new version takes off before the old one lands.</>}
             kicker="Each release starts next to the one that's live and only gets traffic after its health checks pass. The previous version stays warm, so a rollback is an instant switch, not a rebuild."
@@ -443,7 +443,7 @@ export function Recorder() {
         <div>
           <SectionHead
             dark
-            code="§ 04"
+            code="§ 05"
             label="Flight Recorder"
             title={<>Every crash leaves a <span className="text-signal">black box.</span></>}
             kicker="Other platforms show a red dot. Sentinel saves the story: why the app died, its last 200 log lines, memory and CPU before the crash, and the code change that caused it. It names the likely cause, rolls back and sends your team the link."

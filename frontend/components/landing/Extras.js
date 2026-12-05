@@ -470,7 +470,7 @@ export function ControlTower() {
       <div aria-hidden="true" className="absolute -top-20 -right-20 w-[360px] h-[360px] rounded-full border border-line" />
       <div className="relative max-w-7xl mx-auto px-5 md:px-8">
         <SectionHead
-          code="§ 07"
+          code="§ 09"
           label="Control tower"
           title={<>Your own little cloud console. <span className="text-signal">On one server.</span></>}
           kicker="The parts of AWS a small team actually uses, rebuilt small and self-hosted. Hover a card: every one of these is a real screen in Sentinel."
