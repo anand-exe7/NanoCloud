@@ -1,42 +1,66 @@
-// Security audit scan (owner only): score, failed checks with fix steps, history. Data: /audit-scan, /latest, /history.
+// Security audit scan (owner only): score, what to fix (with the exact fix), passed checks, and recent scores.
+// Data: POST /audit-scan, GET /audit-scan/latest, GET /audit-scan/history (newest first).
 import { useState, useEffect, useCallback } from 'react'
-import Layout from '../../components/Layout'
-import { Badge, PageHeader, NoAccess, LoadingState } from '../../components/ui'
-import api from '../../lib/api'
-import { useAuth, useGuard } from '../../lib/AuthContext'
-import { formatDate } from '../../lib/utils'
+import { toast } from 'sonner'
+import { ScanSearch, ChevronDown, CircleX, TriangleAlert, CircleCheck, Copy, ShieldCheck, CircleMinus } from 'lucide-react'
+import AdminLayout from '@/components/shell/AppShell'
+import { PageHeader, PageLoading, NoAccess, ErrorAlert, Empty } from '@/components/shell/parts'
+import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
+import { Button } from '@/components/ui/button'
+import { Badge } from '@/components/ui/badge'
+import { cn } from '@/lib/cn'
+import api from '@/lib/api'
+import { useAuth, useGuard } from '@/lib/AuthContext'
+import { formatDate, timeAgo } from '@/lib/utils'
 
-const STATUS = { fail: ['error', 'Fail'], warn: ['warning', 'Warning'], pass: ['success', 'Pass'], skip: ['neutral', 'Skipped'] }
-const SEV = { high: 'High', medium: 'Medium', low: 'Low' }
-const colorFor = (s) => (s >= 80 ? 'var(--green)' : s >= 60 ? 'var(--yellow)' : 'var(--red)')
+const SEV_ORDER = { high: 0, medium: 1, low: 2 }
+const SEV = { high: ['High', 'danger'], medium: ['Medium', 'warning'], low: ['Low', 'secondary'] }
+// Score bands, always shown as a word next to the colour.
+const band = (s) => (s >= 80 ? ['Good', 'text-success', 'stroke-success'] : s >= 60 ? ['Needs work', 'text-warning', 'stroke-warning'] : ['At risk', 'text-destructive', 'stroke-destructive'])
 
 function ScoreRing({ score }) {
-  const r = 52; const c = 2 * Math.PI * r
+  const r = 42; const c = 2 * Math.PI * r
+  const [, , stroke] = band(score)
   return (
-    <svg width="140" height="140" viewBox="0 0 140 140" role="img" aria-label={`Security score ${score} out of 100`}>
-      <circle cx="70" cy="70" r={r} fill="none" stroke="var(--border)" strokeWidth="12" />
-      <circle cx="70" cy="70" r={r} fill="none" stroke={colorFor(score)} strokeWidth="12" strokeLinecap="round"
-        strokeDasharray={c} strokeDashoffset={c * (1 - score / 100)} transform="rotate(-90 70 70)" style={{ transition: 'stroke-dashoffset .8s' }} />
-      <text x="70" y="78" textAnchor="middle" style={{ fontFamily: 'var(--font-display, inherit)', fontWeight: 800, fontSize: 38, fill: 'var(--text-primary)' }}>{score}</text>
-      <text x="70" y="98" textAnchor="middle" style={{ fontSize: 11, fill: 'var(--text-muted)' }}>out of 100</text>
+    <svg viewBox="0 0 100 100" className="size-28 shrink-0 -rotate-90" role="img" aria-label={`Score ${score} out of 100`}>
+      <circle cx="50" cy="50" r={r} fill="none" strokeWidth="9" className="stroke-secondary" />
+      <circle cx="50" cy="50" r={r} fill="none" strokeWidth="9" strokeLinecap="round" className={cn('transition-all duration-700', stroke)}
+        strokeDasharray={c} strokeDashoffset={c * (1 - score / 100)} />
     </svg>
   )
 }
 
-function History({ items }) {
-  if (!items || items.length < 2) return null
-  const pts = items.slice(0, 20).reverse()
-  const w = 260; const h = 60
-  const x = (i) => (pts.length === 1 ? w / 2 : (i / (pts.length - 1)) * (w - 8) + 4)
-  const y = (s) => h - 4 - (s / 100) * (h - 8)
+function Fix({ text }) {
+  const copy = async () => {
+    try { await navigator.clipboard.writeText(text); toast.success('Fix copied') } catch { toast.message('Fix', { description: text }) }
+  }
   return (
-    <div>
-      <div className="form-label">Score over the last {pts.length} scans</div>
-      <svg width={w} height={h} role="img" aria-label="Score history">
-        <polyline fill="none" stroke="var(--accent)" strokeWidth="2.5" points={pts.map((p, i) => `${x(i)},${y(p.score)}`).join(' ')} />
-        {pts.map((p, i) => <circle key={p.id} cx={x(i)} cy={y(p.score)} r="3" fill="var(--accent)"><title>{`${p.score} · ${formatDate(p.at)}`}</title></circle>)}
-      </svg>
+    <div className="mt-2 flex items-start gap-2 rounded-lg border bg-muted/50 px-3 py-2">
+      <span className="pt-0.5 text-xs font-semibold text-muted-foreground uppercase">Fix</span>
+      <code className="min-w-0 flex-1 font-mono text-xs leading-relaxed break-words">{text}</code>
+      <Button variant="ghost" size="icon" className="size-7 shrink-0" onClick={copy} aria-label="Copy the fix"><Copy className="size-3.5" /></Button>
     </div>
+  )
+}
+
+function Problem({ r }) {
+  const fail = r.status === 'fail'
+  const [sev, sevVariant] = SEV[r.severity] || [r.severity, 'secondary']
+  const Icon = fail ? CircleX : TriangleAlert
+  return (
+    <li className="flex gap-3 px-6 py-4">
+      <Icon className={cn('mt-0.5 size-5 shrink-0', fail ? 'text-destructive' : 'text-warning')} aria-label={fail ? 'Failed' : 'Warning'} />
+      <div className="min-w-0 flex-1">
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="font-medium">{r.title}</span>
+          <Badge variant={sevVariant}>{sev}</Badge>
+          <Badge variant="secondary">{r.category}</Badge>
+          {r.app && <Badge variant="outline" className="font-mono">{r.app}</Badge>}
+        </div>
+        <p className="mt-1 text-sm text-muted-foreground">{r.detail}</p>
+        {r.fix && <Fix text={r.fix} />}
+      </div>
+    </li>
   )
 }
 
@@ -57,61 +81,126 @@ export default function AuditScanPage() {
 
   const run = async () => {
     setBusy(true); setError('')
-    try { setScan(await api.runScan()); setHist(await api.getScanHistory()) } catch (e) { setError(e.message) } finally { setBusy(false) }
+    try {
+      const s = await api.runScan()
+      setScan(s); setHist(await api.getScanHistory())
+      toast.success(`Scan finished: ${s.score}/100`, { description: s.counts.fail ? `${s.counts.fail} check(s) failed.` : 'Nothing failed.' })
+    } catch (e) { setError(e.message) } finally { setBusy(false) }
   }
 
-  if (authLoading || (user && !access)) return <Layout title="Security audit" admin><LoadingState /></Layout>
-  if (!allowed) return <Layout title="Security audit" admin><NoAccess title="Only owners can run the security audit" /></Layout>
-  if (scan === undefined) return <Layout title="Security audit" admin><LoadingState /></Layout>
+  if (authLoading || (user && !access)) return <AdminLayout title="Security audit"><PageLoading /></AdminLayout>
+  if (!allowed) return <AdminLayout title="Security audit"><NoAccess title="Only owners can run the security audit" /></AdminLayout>
+  if (scan === undefined) return <AdminLayout title="Security audit"><PageLoading /></AdminLayout>
 
   const header = (
-    <PageHeader title="Security audit" description="Checks this server and every app against a security checklist and tells you what to fix. Read-only: it never changes anything."
-      actions={<button className="btn btn-primary" onClick={run} disabled={busy}>{busy ? 'Scanning…' : 'Scan now'}</button>} />
+    <PageHeader title="Security audit" description="Checks this server and every app against a security checklist. Read-only: it never changes anything."
+      actions={<Button onClick={run} disabled={busy}><ScanSearch className={cn(busy && 'animate-pulse')} /> {busy ? 'Scanning…' : 'Scan now'}</Button>} />
   )
   if (!scan) {
     return (
-      <Layout title="Security audit" admin>{header}
-        {error && <p className="text-sm" style={{ color: 'var(--red)' }}>{error}</p>}
-        <div className="card"><div className="card-body text-sm">No scan yet. Press <strong>Scan now</strong>: it takes a few seconds.</div></div>
-      </Layout>
+      <AdminLayout title="Security audit">{header}
+        <ErrorAlert>{error}</ErrorAlert>
+        <Card><Empty icon={ShieldCheck} title="No scan yet" action={<Button onClick={run} disabled={busy}><ScanSearch /> Run the first scan</Button>}>It takes a few seconds and gives you a score out of 100 with a fix for every miss.</Empty></Card>
+      </AdminLayout>
     )
   }
 
-  const problems = scan.results.filter(r => r.status === 'fail' || r.status === 'warn')
+  const bySeverity = (a, b) => (a.status === b.status ? 0 : a.status === 'fail' ? -1 : 1) || (SEV_ORDER[a.severity] ?? 3) - (SEV_ORDER[b.severity] ?? 3)
+  const problems = scan.results.filter(r => r.status === 'fail' || r.status === 'warn').sort(bySeverity)
   const rest = scan.results.filter(r => r.status === 'pass' || r.status === 'skip')
-  const row = (r, i) => (
-    <div key={`${r.id}-${r.app || ''}-${i}`} style={{ display: 'grid', gridTemplateColumns: 'auto 1fr', gap: 'var(--space-3)', padding: 'var(--space-3) 0', borderTop: '1px solid var(--border)' }}>
-      <div><Badge variant={STATUS[r.status][0]}>{STATUS[r.status][1]}</Badge></div>
-      <div style={{ display: 'grid', gap: 4 }}>
-        <div className="text-sm"><strong>{r.title}</strong>{r.app && <span className="text-mono text-xs" style={{ marginLeft: 8, padding: '1px 6px', borderRadius: 6, background: 'var(--bg-tertiary)' }}>{r.app}</span>}
-          <span className="text-xs text-muted" style={{ marginLeft: 8 }}>{r.category} · {SEV[r.severity]}</span></div>
-        <div className="text-xs text-muted">{r.detail}</div>
-        {r.fix && <div className="text-xs"><strong>Fix:</strong> <span className="text-mono" style={{ wordBreak: 'break-word' }}>{r.fix}</span></div>}
-      </div>
-    </div>
-  )
+  const prev = hist.length > 1 ? hist[1].score : null
+  const diff = prev != null ? scan.score - prev : null
+  const [word, tone] = band(scan.score)
+  const recent = hist.slice(0, 5) // newest first
 
   return (
-    <Layout title="Security audit" admin>
+    <AdminLayout title="Security audit">
       {header}
-      {error && <p className="text-sm" style={{ color: 'var(--red)' }}>{error}</p>}
-      <div className="card" style={{ marginBottom: 'var(--space-4)' }}>
-        <div className="card-body" style={{ display: 'flex', gap: 'var(--space-6)', alignItems: 'center', flexWrap: 'wrap' }}>
-          <ScoreRing score={scan.score} />
-          <div style={{ display: 'grid', gap: 6 }}>
-            <div className="text-sm"><strong style={{ color: 'var(--red)' }}>{scan.counts.fail}</strong> failed · <strong style={{ color: 'var(--yellow)' }}>{scan.counts.warn}</strong> warnings · <strong style={{ color: 'var(--green)' }}>{scan.counts.pass}</strong> passed{scan.counts.skip ? <> · {scan.counts.skip} skipped</> : null}</div>
-            <div className="text-xs text-muted">Scanned {formatDate(scan.at)}{scan.run_by ? ` by ${scan.run_by}` : ''}</div>
-          </div>
-          <div style={{ marginLeft: 'auto' }}><History items={hist} /></div>
-        </div>
+      <ErrorAlert>{error}</ErrorAlert>
+
+      <div className="mb-6 grid gap-6 lg:grid-cols-3">
+        <Card className="lg:col-span-2">
+          <CardContent className="flex flex-wrap items-center gap-6">
+            <div className="relative">
+              <ScoreRing score={scan.score} />
+              <div className="absolute inset-0 flex flex-col items-center justify-center">
+                <span className={cn('font-display text-3xl font-bold tabular-nums', tone)}>{scan.score}</span>
+                <span className="text-xs text-muted-foreground">of 100</span>
+              </div>
+            </div>
+            <div className="grid min-w-0 flex-1 gap-3">
+              <div>
+                <div className={cn('font-display text-xl font-semibold', tone)}>{word}</div>
+                <p className="text-sm text-muted-foreground">
+                  Scanned {timeAgo(scan.at)}{scan.run_by ? ` by ${scan.run_by}` : ''}
+                  {diff != null && diff !== 0 && <> · <span className={diff > 0 ? 'text-success' : 'text-destructive'}>{diff > 0 ? '+' : ''}{diff}</span> since the last scan</>}
+                </p>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                <span className="inline-flex items-center gap-1.5 rounded-lg border bg-destructive/5 px-3 py-1.5 text-sm"><CircleX className="size-4 text-destructive" /><strong className="tabular-nums">{scan.counts.fail}</strong> failed</span>
+                <span className="inline-flex items-center gap-1.5 rounded-lg border bg-warning-soft px-3 py-1.5 text-sm"><TriangleAlert className="size-4 text-warning" /><strong className="tabular-nums">{scan.counts.warn}</strong> warnings</span>
+                <span className="inline-flex items-center gap-1.5 rounded-lg border bg-success-soft px-3 py-1.5 text-sm"><CircleCheck className="size-4 text-success" /><strong className="tabular-nums">{scan.counts.pass}</strong> passed</span>
+              </div>
+            </div>
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardHeader>
+            <CardTitle>Recent scans</CardTitle>
+            <CardDescription>{hist.length} kept on this server</CardDescription>
+          </CardHeader>
+          <CardContent>
+            {recent.length < 2 ? <p className="text-sm text-muted-foreground">Run another scan later to see the trend.</p> : (
+              <ul className="grid gap-1.5">
+                {recent.map((h, i) => {
+                  const [, t] = band(h.score)
+                  return (
+                    <li key={`${h.at}-${i}`} className="flex items-center gap-3 text-sm">
+                      <span className={cn('w-8 font-semibold tabular-nums', t)}>{h.score}</span>
+                      <span className="h-1.5 flex-1 overflow-hidden rounded-full bg-secondary">
+                        <span className={cn('block h-full rounded-full', h.score >= 80 ? 'bg-success' : h.score >= 60 ? 'bg-warning' : 'bg-destructive')} style={{ width: `${h.score}%` }} />
+                      </span>
+                      <span className="w-24 text-right text-xs text-muted-foreground" title={formatDate(h.at)}>{timeAgo(h.at)}</span>
+                    </li>
+                  )
+                })}
+              </ul>
+            )}
+          </CardContent>
+        </Card>
       </div>
 
-      <div className="card" style={{ marginBottom: 'var(--space-4)' }}>
-        <div className="card-header"><h3 className="card-title">To fix ({problems.length})</h3></div>
-        <div className="card-body">{problems.length ? problems.map(row) : <p className="text-sm" style={{ margin: 0 }}>Nothing to fix. 🎉</p>}</div>
-      </div>
-      <button className="btn btn-ghost btn-sm" onClick={() => setShowPassed(v => !v)}>{showPassed ? 'Hide' : 'Show'} passed and skipped checks ({rest.length})</button>
-      {showPassed && <div className="card" style={{ marginTop: 'var(--space-2)' }}><div className="card-body">{rest.map(row)}</div></div>}
-    </Layout>
+      <Card className="gap-0 pb-0">
+        <CardHeader className="border-b pb-4">
+          <CardTitle>To fix</CardTitle>
+          <CardDescription>Failed checks first, then warnings, most serious first. Each one says exactly what to change.</CardDescription>
+          {problems.length > 0 && <CardAction><Badge variant="secondary">{problems.length}</Badge></CardAction>}
+        </CardHeader>
+        {problems.length
+          ? <ul className="divide-y">{problems.map((r, i) => <Problem key={`${r.id}-${r.app || ''}-${i}`} r={r} />)}</ul>
+          : <Empty icon={ShieldCheck} title="Nothing to fix">Every check passed. Scan again after you change the server or add apps.</Empty>}
+      </Card>
+
+      {rest.length > 0 && (
+        <Card className="mt-6 gap-0 py-0">
+          <button type="button" onClick={() => setShowPassed(v => !v)} className="flex items-center gap-2 px-6 py-4 text-left text-sm font-medium hover:bg-muted/40">
+            <ChevronDown className={cn('size-4 text-muted-foreground transition-transform', showPassed && 'rotate-180')} />
+            Passed and skipped checks <span className="text-muted-foreground">({rest.length})</span>
+          </button>
+          {showPassed && (
+            <ul className="divide-y border-t">
+              {rest.map((r, i) => (
+                <li key={`${r.id}-${r.app || ''}-${i}`} className="flex items-center gap-3 px-6 py-2.5 text-sm">
+                  {r.status === 'pass' ? <CircleCheck className="size-4 shrink-0 text-success" aria-label="Passed" /> : <CircleMinus className="size-4 shrink-0 text-muted-foreground" aria-label="Skipped" />}
+                  <span className="min-w-0 flex-1 truncate">{r.title}{r.app && <span className="text-muted-foreground"> · {r.app}</span>}</span>
+                  <span className="hidden text-xs text-muted-foreground sm:block">{r.status === 'skip' ? r.detail : r.category}</span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </Card>
+      )}
+    </AdminLayout>
   )
 }

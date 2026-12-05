@@ -1,19 +1,19 @@
 import { useEffect, useRef, useState } from 'react'
 import Link from 'next/link'
-import { motion, useScroll, useTransform } from 'framer-motion'
-import { ArrowUpRight, ArrowDown } from 'lucide-react'
+import { motion } from 'framer-motion'
+import { ArrowUpRight, ArrowDown, Check, Copy, Sparkles } from 'lucide-react'
 import FlightDeck from './FlightDeck'
-import RadarField from './RadarField'
-import { BigRedButton } from './Chaos'
+import { useCrash } from './Chaos'
+import Globe from './Globe'
 import { Logo, RepoLauncher, SectionHead, Reveal, ease } from './kit'
 
 const NAV = [
   { href: '#flight-path', label: 'How it works' },
   { href: '#guard', label: 'Guard' },
-  { href: '#rollout', label: 'Rollout' },
   { href: '#recorder', label: 'Recorder' },
-  { href: '#airspace', label: 'Airspace' },
-  { href: '#checklist', label: 'Requirements' },
+  { href: '#architecture', label: 'Architecture' },
+  { href: '#security', label: 'Security' },
+  { href: '#cli', label: 'CLI' },
 ]
 
 /* Floating capsule nav: reads the same on the dark hero and the paper sections. */
@@ -40,19 +40,19 @@ export function Nav() {
             <a
               key={n.href}
               href={n.href}
-              className="px-3.5 py-2 rounded-full text-[14px] font-medium text-paper/70 hover:bg-paper hover:text-ink transition-colors"
+              className="whitespace-nowrap px-3.5 py-2 rounded-full text-[14px] font-medium text-paper/70 hover:bg-paper hover:text-ink transition-colors"
             >
               {n.label}
             </a>
           ))}
         </nav>
         <div className="flex items-center gap-1">
-          <Link href="/login" className="hidden sm:inline-flex px-4 py-2 text-[14px] font-semibold text-paper/80 hover:text-signal transition-colors">
+          <Link href="/login" className="hidden sm:inline-flex whitespace-nowrap px-4 py-2 text-[14px] font-semibold text-paper/80 hover:text-signal transition-colors">
             Sign in
           </Link>
           <Link
             href="/login"
-            className="inline-flex items-center gap-1.5 rounded-full bg-signal text-white px-4 py-2.5 text-[14px] font-semibold hover:bg-paper hover:text-ink transition-colors"
+            className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-full bg-signal text-white px-4 py-2.5 text-[14px] font-semibold hover:bg-paper hover:text-ink transition-colors"
           >
             Start deploying <ArrowUpRight className="w-4 h-4" />
           </Link>
@@ -62,16 +62,11 @@ export function Nav() {
   )
 }
 
-/* ─────────────────────────  Kinetic headline  ─────────────────────────
-   Each letter thins out as the cursor gets close, then springs back to
-   full weight. Driven straight on the DOM, no re-renders.            */
+/* ─────────────────────────  Hero  ─────────────────────────
+   One message, one action, one picture: a centred headline, the deploy box,
+   and a live deploy panel that plays a release, a crash and the rollback.  */
 
-const LINES = [
-  { text: 'Push code.', cls: 'text-paper' },
-  { text: 'Break things.', cls: 'text-paper/35', strike: true },
-  { text: 'Land safely.', cls: 'text-signal' },
-]
-
+// Letters thin out as the cursor gets close, then spring back to full weight. Driven on the DOM, no re-renders.
 function useKinetic(rootRef) {
   useEffect(() => {
     const root = rootRef.current
@@ -114,139 +109,150 @@ function useKinetic(rootRef) {
   }, [rootRef])
 }
 
-function Headline() {
-  const ref = useRef(null)
-  useKinetic(ref)
+function useLoop(ms, n) {
+  const [i, setI] = useState(0)
+  useEffect(() => { const id = setInterval(() => setI((x) => (x + 1) % n), ms); return () => clearInterval(id) }, [ms, n])
+  return i
+}
+
+function Letters({ text }) {
+  return Array.from(text).map((ch, k) => (
+    <span key={k} data-k className="inline-block" style={{ fontWeight: 800 }}>{ch === ' ' ? ' ' : ch}</span>
+  ))
+}
+
+// "Land safely." decodes itself from random glyphs, like a cipher being cracked.
+const GLYPHS = '!<>-_\\/[]{}=+*^?#01ABCDEFX'
+function Scramble({ text, delay = 0 }) {
+  const [out, setOut] = useState(text)
+  useEffect(() => {
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return undefined
+    let frame = 0; let raf = 0; let start = 0
+    const total = 38
+    const run = (now) => {
+      if (!start) start = now
+      if (now - start < delay) { raf = requestAnimationFrame(run); return }
+      frame++
+      setOut(Array.from(text).map((ch, i) => (ch === ' ' || frame > (i / text.length) * total + 8 ? ch : GLYPHS[Math.floor(Math.random() * GLYPHS.length)])).join(''))
+      if (frame < total + 10) raf = requestAnimationFrame(run)
+    }
+    raf = requestAnimationFrame(run)
+    return () => cancelAnimationFrame(raf)
+  }, [text, delay])
+  return <span aria-label={text}>{out}</span>
+}
+
+function Counter({ value, label, tone }) {
   return (
-    <h1
-      ref={ref}
-      className="font-display font-extrabold tracking-[-0.06em] leading-[0.84] text-[clamp(3.6rem,10.4vw,10.5rem)]"
-    >
-      {LINES.map((l, i) => (
-        <span key={l.text} className="block overflow-hidden pb-[0.07em] -mb-[0.07em] whitespace-nowrap">
-          <motion.span
-            className={`relative inline-block ${l.cls}`}
-            initial={{ y: '108%', rotate: 4 }}
-            animate={{ y: 0, rotate: 0 }}
-            transition={{ duration: 1, delay: 0.15 + i * 0.13, ease }}
-          >
-            {Array.from(l.text).map((ch, k) => (
-              <span key={k} data-k className="inline-block" style={{ fontWeight: 800 }}>
-                {ch === ' ' ? ' ' : ch}
-              </span>
-            ))}
-            {l.strike && (
-              <motion.span
-                aria-hidden="true"
-                className="absolute left-[-2%] right-[-2%] top-[50%] h-[0.08em] bg-signal origin-left rounded-full"
-                initial={{ scaleX: 0 }}
-                animate={{ scaleX: 1 }}
-                transition={{ duration: 0.55, delay: 1.15, ease }}
-              />
-            )}
-          </motion.span>
-        </span>
-      ))}
-    </h1>
+    <div className="rounded-xl border border-paper/10 bg-black/40 backdrop-blur-md px-3.5 py-2.5 text-left">
+      <motion.div key={value} initial={{ scale: 1.25, color: '#fff' }} animate={{ scale: 1 }} transition={{ duration: 0.35 }}
+        className={`font-display text-2xl font-extrabold tabular-nums leading-none origin-left ${tone}`}>{value}</motion.div>
+      <div className="mt-1 font-mono text-[10px] uppercase tracking-wider text-paper/50">{label}</div>
+    </div>
   )
 }
 
-function Clock() {
-  const [t, setT] = useState(null)
-  useEffect(() => {
-    const on = () => setT(new Date().toISOString().slice(11, 19))
-    on()
-    const id = setInterval(on, 1000)
-    return () => clearInterval(id)
-  }, [])
-  return <span className="tabular-nums">{t ?? '--:--:--'} UTC</span>
+function GlobeStage() {
+  const [stats, setStats] = useState({ deploys: 128, blocked: 9, recovered: 14 })
+  return (
+    <div className="relative">
+      <Globe className="aspect-square w-full" onStats={setStats} />
+      <div className="pointer-events-none absolute top-2 left-0 right-0 flex flex-wrap justify-center lg:justify-end gap-2">
+        <Counter value={stats.deploys} label="deploys shipped" tone="text-paper" />
+        <Counter value={stats.blocked} label="secrets blocked" tone="text-signal" />
+        <Counter value={stats.recovered} label="crashes recovered" tone="text-go" />
+      </div>
+      <div className="pointer-events-none absolute bottom-3 left-0 right-0 flex justify-center">
+        <span className="inline-flex items-center gap-2 rounded-full border border-paper/15 bg-black/50 backdrop-blur px-3.5 py-1.5 font-mono text-[11.5px] text-paper/75">
+          <span className="relative flex w-2 h-2"><span className="absolute inset-0 rounded-full bg-signal animate-ping" /><span className="relative w-2 h-2 rounded-full bg-signal" /></span>
+          live · click a server to crash it · drag to spin
+        </span>
+      </div>
+    </div>
+  )
+}
+
+function CliChip() {
+  const [copied, setCopied] = useState(false)
+  const copy = async () => {
+    try { await navigator.clipboard.writeText('npx sentinel-cloud up'); setCopied(true); setTimeout(() => setCopied(false), 1600) } catch {}
+  }
+  return (
+    <button type="button" onClick={copy} aria-label="Copy npx sentinel-cloud up"
+      className="inline-flex items-center gap-2 rounded-full border border-paper/20 bg-paper/5 px-4 py-2 font-mono text-[13px] text-paper/80 hover:border-paper/60 hover:text-paper transition-colors">
+      <span className="text-signal">$</span> npx sentinel-cloud up
+      {copied ? <Check className="w-3.5 h-3.5 text-go" /> : <Copy className="w-3.5 h-3.5 opacity-60" />}
+    </button>
+  )
 }
 
 export function Hero() {
-  const sectionRef = useRef(null)
-  const buttonRef = useRef(null)
-  const { scrollYProgress } = useScroll({ target: sectionRef, offset: ['start start', 'end start'] })
-  const [wide, setWide] = useState(false)
-  useEffect(() => {
-    const m = window.matchMedia('(min-width: 1024px)')
-    const on = () => setWide(m.matches)
-    on()
-    m.addEventListener('change', on)
-    return () => m.removeEventListener('change', on)
-  }, [])
-  const lift = useTransform(scrollYProgress, [0, 1], ['0%', wide ? '-18%' : '0%'])
-  const fade = useTransform(scrollYProgress, [0, 0.8], [1, wide ? 0.2 : 1])
-
+  const titleRef = useRef(null)
+  useKinetic(titleRef)
+  const { trigger, phase } = useCrash()
+  const busy = phase === 'down' || phase === 'recover'
   return (
-    <section ref={sectionRef} className="relative ink-grid text-paper min-h-[100svh] overflow-hidden flex flex-col">
-      <RadarField dark focus={buttonRef} />
-      {/* vignette */}
-      <div aria-hidden="true" className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_70%_60%,transparent_30%,rgba(18,18,16,0.85)_100%)]" />
+    <section className="relative text-paper overflow-hidden bg-[#0b0b0a]">
+      {/* moving aurora */}
+      <div aria-hidden="true" className="pointer-events-none absolute inset-0">
+        <motion.div className="absolute -top-40 -left-40 w-[720px] h-[720px] rounded-full bg-[radial-gradient(circle,rgba(255,79,0,0.45),transparent_60%)] blur-3xl"
+          animate={{ x: [0, 160, 40, 0], y: [0, 80, 200, 0] }} transition={{ duration: 22, repeat: Infinity, ease: 'easeInOut' }} />
+        <motion.div className="absolute top-20 right-[-200px] w-[640px] h-[640px] rounded-full bg-[radial-gradient(circle,rgba(212,53,28,0.35),transparent_60%)] blur-3xl"
+          animate={{ x: [0, -140, -40, 0], y: [0, 120, -40, 0] }} transition={{ duration: 26, repeat: Infinity, ease: 'easeInOut' }} />
+        <motion.div className="absolute bottom-[-260px] left-1/3 w-[700px] h-[500px] rounded-full bg-[radial-gradient(circle,rgba(255,170,60,0.22),transparent_60%)] blur-3xl"
+          animate={{ x: [0, 120, -80, 0] }} transition={{ duration: 18, repeat: Infinity, ease: 'easeInOut' }} />
+      </div>
+      {/* faint stars */}
+      <div aria-hidden="true" className="pointer-events-none absolute inset-0 opacity-50" style={{ backgroundImage: 'radial-gradient(1px 1px at 20% 30%, #fff, transparent), radial-gradient(1px 1px at 70% 20%, #fff, transparent), radial-gradient(1px 1px at 40% 80%, #fff, transparent), radial-gradient(1.5px 1.5px at 85% 65%, #fff, transparent), radial-gradient(1px 1px at 10% 70%, #fff, transparent), radial-gradient(1px 1px at 55% 45%, #fff, transparent)', backgroundSize: '420px 420px' }} />
+      <div className="relative z-10 max-w-[1320px] mx-auto px-5 md:px-8 pt-[116px] md:pt-[136px] pb-16 md:pb-24 grid lg:grid-cols-[1fr_1.05fr] gap-12 lg:gap-8 items-center">
+        <div className="text-center lg:text-left">
+          <motion.a href="#cli" initial={{ opacity: 0, y: -8 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.6, ease }}
+            className="group inline-flex items-center gap-2 rounded-full border border-paper/20 bg-paper/5 backdrop-blur py-1 pl-1 pr-3 text-[13px] text-paper/80 hover:border-signal hover:text-paper transition-colors">
+            <span className="inline-flex items-center gap-1 rounded-full bg-signal px-2 py-0.5 text-[11px] font-bold text-white"><Sparkles className="w-3 h-3" /> New</span>
+            Deploy from your terminal with the CLI
+            <ArrowUpRight className="w-3.5 h-3.5 transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5" />
+          </motion.a>
 
-      <motion.div style={{ y: lift, opacity: fade }} className="relative z-10 flex-1 flex flex-col max-w-[1320px] w-full mx-auto px-5 md:px-8 pt-[104px] md:pt-[120px] pb-10">
-        {/* instrument strip */}
-        <motion.div
-          initial={{ opacity: 0 }}
-          animate={{ opacity: 1 }}
-          transition={{ duration: 0.6, delay: 0.1 }}
-          className="flex items-center justify-between gap-4 label-mono !text-[10.5px] text-paper/50 border-b border-paper/15 pb-3"
-        >
-          <span className="inline-flex items-center gap-2">
-            <span className="w-1.5 h-1.5 rounded-full bg-go shadow-[0_0_10px_2px_rgba(19,128,74,0.9)]" />
-            Self-hosted cloud · black box on board
-          </span>
-          <span className="hidden md:inline">Your VPS · Docker · nginx · HTTPS</span>
-          <Clock />
-        </motion.div>
+          <h1 ref={titleRef} className="mt-7 font-display font-extrabold tracking-[-0.055em] leading-[0.88] text-[clamp(3rem,6.6vw,6.4rem)]">
+            {[['Push code.', 'text-paper'], ['Break things.', 'text-paper/30', true], ['Land safely.', 'text-signal drop-shadow-[0_0_40px_rgba(255,79,0,0.55)]', false, true]].map(([t, cls, strike, scramble], i) => (
+              <span key={t} className="block overflow-hidden pb-[0.06em]">
+                <motion.span className={`relative inline-block ${cls}`} initial={{ y: '105%' }} animate={{ y: 0 }} transition={{ duration: 0.9, delay: 0.1 + i * 0.12, ease }}>
+                  {scramble ? <Scramble text={t} delay={700} /> : <Letters text={t} />}
+                  {strike && <motion.span aria-hidden="true" className="absolute left-[-2%] right-[-2%] top-1/2 h-[0.08em] bg-signal origin-left rounded-full"
+                    initial={{ scaleX: 0 }} animate={{ scaleX: 1 }} transition={{ duration: 0.5, delay: 1, ease }} />}
+                </motion.span>
+              </span>
+            ))}
+          </h1>
 
-        <div className="flex-1 grid lg:grid-cols-[1fr_auto] items-center gap-10 lg:gap-6 py-10 lg:py-6">
-          <Headline />
-          <motion.div
-            initial={{ opacity: 0, scale: 0.6, rotate: -30 }}
-            animate={{ opacity: 1, scale: 1, rotate: 0 }}
-            transition={{ type: 'spring', stiffness: 120, damping: 14, delay: 0.7 }}
-            className="relative justify-self-center lg:justify-self-end lg:self-end lg:mb-2"
-          >
-            <BigRedButton innerRef={buttonRef} />
-            <div className="absolute -left-2 sm:-left-40 -top-6 sm:top-6 hidden sm:block font-mono text-[12px] text-paper/60 text-right leading-snug">
-              crash our site.
-              <br />
-              watch it heal.
-              <svg viewBox="0 0 60 30" className="w-14 h-7 ml-auto mt-1 text-signal" aria-hidden="true">
-                <path d="M2 4 C 20 4, 40 8, 54 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
-                <path d="M46 24 L55 25 L53 16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
-              </svg>
+          <motion.p initial={{ opacity: 0, y: 14 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.7, delay: 0.45, ease }}
+            className="mt-7 max-w-xl mx-auto lg:mx-0 text-[17px] md:text-[19px] leading-[1.5] text-paper/65">
+            Paste a GitHub link and get a live HTTPS URL on your own server. When a release crashes, Sentinel{' '}
+            <span className="text-paper">records why</span>, <span className="text-paper">rolls back</span> and <span className="text-paper">tells your team</span>.
+          </motion.p>
+
+          <motion.div initial={{ opacity: 0, y: 14 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.7, delay: 0.6, ease }}
+            className="mt-8 flex flex-col items-center lg:items-start gap-4">
+            <div className="w-full max-w-xl"><RepoLauncher dark /></div>
+            <div className="flex flex-wrap items-center justify-center lg:justify-start gap-3 text-[13px] text-paper/45">
+              <CliChip />
+              <button type="button" onClick={trigger} disabled={busy}
+                className="group inline-flex items-center gap-2 rounded-full border border-signal/50 bg-signal/10 px-4 py-2 font-mono text-[13px] font-bold text-signal hover:bg-signal hover:text-white transition-colors disabled:opacity-50">
+                <span className="relative flex w-2 h-2"><span className="absolute inset-0 rounded-full bg-signal animate-ping" /><span className="relative w-2 h-2 rounded-full bg-signal group-hover:bg-white" /></span>
+                {busy ? 'Breaking…' : 'Break this page'}
+              </button>
             </div>
           </motion.div>
         </div>
 
-        <div className="grid md:grid-cols-[minmax(0,30rem)_1fr] gap-8 md:gap-12 items-end border-t border-paper/15 pt-7">
-          <motion.p
-            initial={{ opacity: 0, y: 16 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.7, delay: 0.6, ease }}
-            className="text-[17px] md:text-[19px] leading-[1.5] text-paper/70"
-          >
-            Paste a GitHub link, get a live HTTPS URL on your own server. When a release crashes, Sentinel{' '}
-            <span className="text-paper font-semibold">records why</span>, <span className="text-paper font-semibold">rolls back</span> and{' '}
-            <span className="text-paper font-semibold">pings your team</span>. Before you wake up.
-          </motion.p>
-          <motion.div
-            initial={{ opacity: 0, y: 16 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.7, delay: 0.75, ease }}
-            className="md:justify-self-end w-full max-w-xl"
-          >
-            <RepoLauncher dark />
-          </motion.div>
-        </div>
-      </motion.div>
+        <motion.div initial={{ opacity: 0, scale: 0.92 }} animate={{ opacity: 1, scale: 1 }} transition={{ duration: 1, delay: 0.5, ease }}
+          className="w-full max-w-[640px] mx-auto">
+          <GlobeStage />
+        </motion.div>
+      </div>
 
-      <a
-        href="#live"
-        className="hidden md:flex absolute left-1/2 -translate-x-1/2 bottom-5 z-10 items-center gap-2 label-mono !text-[10px] text-paper/40 hover:text-paper transition-colors"
-      >
-        <ArrowDown className="w-3.5 h-3.5 animate-bounce" /> Scroll for the flight
+      <a href="#live" className="relative z-10 flex justify-center pb-8 label-mono !text-[10px] text-paper/40 hover:text-paper transition-colors">
+        <span className="inline-flex items-center gap-2"><ArrowDown className="w-3.5 h-3.5 animate-bounce" /> See the whole flight</span>
       </a>
     </section>
   )
@@ -302,7 +308,7 @@ export function Live() {
       <div className="max-w-[1320px] mx-auto px-5 md:px-8 grid lg:grid-cols-[0.85fr_1.15fr] gap-14 lg:gap-20 items-center">
         <div>
           <SectionHead
-            code="§ 00"
+            code="§ 01"
             label="Live feed"
             title={<>One flight. Push, crash, <span className="text-signal">recover.</span></>}
             kicker="This deck simulates one Sentinel release on loop: a clean deploy, a bad push that runs out of memory, and the rollback that follows without anyone touching a keyboard."

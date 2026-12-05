@@ -1,19 +1,29 @@
 // Key manager (owner only): master key versions, how many secrets use each, and Rotate. Data: GET /keys, POST /keys/rotate.
 import { useState, useEffect, useCallback } from 'react'
-import Layout from '../../components/Layout'
-import { Badge, PageHeader, NoAccess, LoadingState, Modal } from '../../components/ui'
-import api from '../../lib/api'
-import { useAuth, useGuard } from '../../lib/AuthContext'
-import { formatDate } from '../../lib/utils'
+import { toast } from 'sonner'
+import { RotateCw, TriangleAlert } from 'lucide-react'
+import AdminLayout from '@/components/shell/AppShell'
+import { PageHeader, PageLoading, NoAccess, ErrorAlert } from '@/components/shell/parts'
+import { Card, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
+import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
+import { Button } from '@/components/ui/button'
+import { Badge } from '@/components/ui/badge'
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
+import {
+  AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription,
+  AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
+} from '@/components/ui/alert-dialog'
+import api from '@/lib/api'
+import { useAuth, useGuard } from '@/lib/AuthContext'
+import { formatDate } from '@/lib/utils'
 
-const ORIGIN = { env: 'ENCRYPTION_KEY', 'master.key': 'old key file', generated: 'generated', rotation: 'rotation' }
+const ORIGIN = { env: 'ENCRYPTION_KEY', 'master.key': 'Old key file', generated: 'Generated', rotation: 'Rotation' }
 
 export default function AdminKeysPage() {
   const { user, loading: authLoading } = useGuard()
   const { can, access } = useAuth()
   const [data, setData] = useState(null)
   const [error, setError] = useState('')
-  const [notice, setNotice] = useState('')
   const [confirm, setConfirm] = useState(false)
   const [busy, setBusy] = useState(false)
   const allowed = can('keys.manage')
@@ -24,81 +34,87 @@ export default function AdminKeysPage() {
   useEffect(() => { if (allowed) load() }, [allowed, load])
 
   const rotate = async () => {
-    setBusy(true); setError(''); setNotice('')
+    setBusy(true); setError('')
     try {
       const r = await api.rotateKeys()
-      setNotice(`Rotated to key version ${r.to_version}. ${r.rewrapped + r.migrated} secret${r.rewrapped + r.migrated === 1 ? '' : 's'} re-wrapped${r.migrated ? ` (${r.migrated} moved from the old format)` : ''}${r.failed ? `, ${r.failed} could not be read and were left as they were` : ''}.`)
-      setConfirm(false)
+      const n = r.rewrapped + r.migrated
+      toast.success(`Rotated to v${r.to_version}`, { description: `${n} secret${n === 1 ? '' : 's'} re-locked${r.failed ? `, ${r.failed} could not be read and were left as they were` : ''}.` })
       load()
-    } catch (e) { setError(e.message); setConfirm(false) } finally { setBusy(false) }
+    } catch (e) { setError(e.message) } finally { setBusy(false); setConfirm(false) }
   }
 
-  if (authLoading || (user && !access)) return <Layout title="Keys" admin><LoadingState /></Layout>
-  if (!allowed) return <Layout title="Keys" admin><NoAccess title="Only owners can manage keys" /></Layout>
-  if (!data) return <Layout title="Keys" admin><LoadingState /></Layout>
+  if (authLoading || (user && !access)) return <AdminLayout title="Keys"><PageLoading /></AdminLayout>
+  if (!allowed) return <AdminLayout title="Keys"><NoAccess title="Only owners can manage keys" /></AdminLayout>
+  if (!data) return <AdminLayout title="Keys"><PageLoading /></AdminLayout>
 
   return (
-    <Layout title="Keys" admin>
+    <AdminLayout title="Keys">
       <PageHeader
         title="Keys"
-        description="Every secret has its own data key, locked by a master key. Rotating the master key re-locks every data key; the secrets themselves do not change."
-        actions={<button className="btn btn-primary" onClick={() => setConfirm(true)} disabled={busy}>Rotate master key</button>}
+        description="Every secret has its own data key, locked by a master key. Rotating the master key re-locks the data keys; secrets and apps are not touched."
+        actions={<Button onClick={() => setConfirm(true)} disabled={busy}><RotateCw /> Rotate master key</Button>}
       />
-
-      {error && <p className="text-sm" role="alert" style={{ color: 'var(--red)' }}>{error}</p>}
-      {notice && <p className="text-sm" role="status" style={{ color: 'var(--green)' }}>{notice}</p>}
-
-      <div className="metrics-grid" style={{ marginBottom: 'var(--space-4)' }}>
-        <div className="metric-card"><div className="metric-label">Active key</div><div className="metric-value">v{data.active_version}</div></div>
-        <div className="metric-card"><div className="metric-label">Secrets protected</div><div className="metric-value">{data.secrets_total}</div></div>
-        <div className="metric-card">
-          <div className="metric-label">Active key age</div>
-          <div className="metric-value">{data.active_age_days ?? '-'}<span className="text-sm text-muted"> days</span></div>
-          <div className="metric-sub text-xs" style={{ color: data.rotation_due ? 'var(--red)' : 'var(--text-muted)' }}>
-            {data.rotation_due ? `Rotation due (every ${data.rotate_after_days} days)` : `Rotate every ${data.rotate_after_days} days`}
-          </div>
-        </div>
-      </div>
+      <ErrorAlert>{error}</ErrorAlert>
 
       {data.rotation_due && (
-        <div className="card" style={{ marginBottom: 'var(--space-4)', borderColor: 'var(--red)' }}>
-          <div className="card-body text-sm">The active master key is {data.active_age_days} days old. Rotate it: it takes a second and nothing has to be redeployed.</div>
-        </div>
-      )}
-      {data.legacy_secrets > 0 && (
-        <p className="text-sm text-muted">{data.legacy_secrets} secret{data.legacy_secrets === 1 ? ' is' : 's are'} still in the old format (one key for everything). Rotating moves {data.legacy_secrets === 1 ? 'it' : 'them'} to one data key per secret.</p>
-      )}
-      {data.env_key_still_needed && (
-        <p className="text-sm text-muted">Key version 1 comes from <span className="text-mono">ENCRYPTION_KEY</span>. Keep that variable set until no secret uses version 1 (rotate to move them).</p>
+        <Alert variant="destructive" className="mb-6">
+          <TriangleAlert />
+          <AlertTitle>Rotation due</AlertTitle>
+          <AlertDescription>The active key is {data.active_age_days} days old (rotate every {data.rotate_after_days}). It takes a second and nothing needs a redeploy.</AlertDescription>
+        </Alert>
       )}
 
-      <div className="table-wrap">
-        <table>
-          <thead><tr><th>Version</th><th>Status</th><th>Created</th><th>From</th><th>Secrets</th><th>Uses since start</th><th>Last used</th></tr></thead>
-          <tbody>
-            {data.keys.map(k => (
-              <tr key={k.version}>
-                <td className="text-mono"><strong>v{k.version}</strong></td>
-                <td>{k.active ? <Badge variant="success">Active</Badge> : <Badge variant="neutral">Retired {k.retired_at ? formatDate(k.retired_at) : ''}</Badge>}</td>
-                <td className="text-xs">{formatDate(k.created_at)}</td>
-                <td className="text-xs">{ORIGIN[k.origin] || k.origin}</td>
-                <td>{k.secrets}</td>
-                <td className="text-xs text-mono">{k.uses_since_start.encrypt} enc · {k.uses_since_start.decrypt} dec</td>
-                <td className="text-xs">{k.last_used_at ? formatDate(k.last_used_at) : <span className="text-muted">—</span>}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+      <div className="mb-6 grid gap-4 sm:grid-cols-3">
+        <Card className="gap-1"><CardHeader><CardDescription>Active key</CardDescription><CardTitle className="text-2xl">v{data.active_version}</CardTitle></CardHeader></Card>
+        <Card className="gap-1"><CardHeader><CardDescription>Secrets protected</CardDescription><CardTitle className="text-2xl tabular-nums">{data.secrets_total}</CardTitle></CardHeader></Card>
+        <Card className="gap-1"><CardHeader><CardDescription>Key age</CardDescription><CardTitle className="text-2xl tabular-nums">{data.active_age_days ?? '—'} days</CardTitle></CardHeader></Card>
       </div>
-      <p className="text-xs text-muted" style={{ marginTop: 'var(--space-3)' }}>{data.note} Key material is never shown here or sent by the API. Back up <span className="text-mono">data/keyring.json</span>: without it, stored secrets cannot be read.</p>
 
-      <Modal open={confirm} onClose={() => setConfirm(false)} title="Rotate the master key?">
-        <p className="text-sm">A new master key (v{data.active_version + 1}) becomes active, and the data key of every stored secret is re-locked with it. Apps keep running and nothing needs a redeploy. The old key is kept as retired.</p>
-        <div style={{ display: 'flex', gap: 'var(--space-2)', justifyContent: 'flex-end' }}>
-          <button className="btn btn-ghost" onClick={() => setConfirm(false)}>Cancel</button>
-          <button className="btn btn-primary" onClick={rotate} disabled={busy}>{busy ? 'Rotating…' : 'Rotate now'}</button>
-        </div>
-      </Modal>
-    </Layout>
+      <Card className="py-0">
+        <Table>
+          <TableHeader>
+            <TableRow>
+              <TableHead className="pl-6">Version</TableHead>
+              <TableHead>Status</TableHead>
+              <TableHead>Created</TableHead>
+              <TableHead>Source</TableHead>
+              <TableHead className="text-right">Secrets</TableHead>
+              <TableHead className="pr-6">Last used</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {data.keys.map(k => (
+              <TableRow key={k.version}>
+                <TableCell className="pl-6 font-mono font-medium">v{k.version}</TableCell>
+                <TableCell>{k.active ? <Badge>Active</Badge> : <Badge variant="secondary">Retired</Badge>}</TableCell>
+                <TableCell className="text-muted-foreground">{formatDate(k.created_at)}</TableCell>
+                <TableCell className="text-muted-foreground">{ORIGIN[k.origin] || k.origin}</TableCell>
+                <TableCell className="text-right tabular-nums">{k.secrets}</TableCell>
+                <TableCell className="pr-6 text-muted-foreground">{k.last_used_at ? formatDate(k.last_used_at) : '—'}</TableCell>
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
+      </Card>
+
+      <div className="mt-4 space-y-1 text-sm text-muted-foreground">
+        {data.legacy_secrets > 0 && <p>{data.legacy_secrets} secret{data.legacy_secrets === 1 ? ' is' : 's are'} in the old one-key format. Rotating moves them to one data key per secret.</p>}
+        {data.env_key_still_needed && <p>Key v1 comes from <code className="font-mono">ENCRYPTION_KEY</code>. Keep that variable set until no secret uses v1.</p>}
+        <p>Key material is never shown or sent by the API. Back up <code className="font-mono">data/keyring.json</code>: without it, stored secrets cannot be read.</p>
+      </div>
+
+      <AlertDialog open={confirm} onOpenChange={setConfirm}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Rotate the master key?</AlertDialogTitle>
+            <AlertDialogDescription>Key v{data.active_version + 1} becomes active and every secret's data key is re-locked with it. Apps keep running. The old key is kept as retired.</AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={busy}>Cancel</AlertDialogCancel>
+            <AlertDialogAction onClick={e => { e.preventDefault(); rotate() }} disabled={busy}>{busy ? 'Rotating…' : 'Rotate now'}</AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    </AdminLayout>
   )
 }

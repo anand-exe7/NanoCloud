@@ -1,74 +1,80 @@
+// All apps this person can reach. Data: GET /apps.
 import { useState, useEffect } from 'react'
 import Link from 'next/link'
-import Layout from '../../components/Layout'
-import { Card, PageHeader, StatusBadge } from '../../components/ui'
-import api from '../../lib/api'
-import { useGuard, useAuth } from '../../lib/AuthContext'
+import { Boxes, Search, SquarePen, ChevronRight } from 'lucide-react'
+import AppShell from '@/components/shell/AppShell'
+import { PageHeader, PageLoading, StatusBadge, Empty, Github } from '@/components/shell/parts'
+import { Card } from '@/components/ui/card'
+import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
+import api from '@/lib/api'
+import { useGuard, useAuth } from '@/lib/AuthContext'
 
 export default function AppsPage() {
   useGuard()
   const { can } = useAuth() // only people who may create apps see the buttons that start one
-  const [apps, setApps] = useState([])
+  const [apps, setApps] = useState(null)
   const [filter, setFilter] = useState('')
-  const [loading, setLoading] = useState(true)
 
   useEffect(() => {
-    api.listApps()
-      .then(data => { if (Array.isArray(data)) setApps(data) })
-      .catch(() => {})
-      .finally(() => setLoading(false))
+    api.listApps().then(d => setApps(Array.isArray(d) ? d : [])).catch(() => setApps([]))
   }, [])
 
-  const filtered = filter
-    ? apps.filter(a => (a.name || a.app_name || a.repo_name || '').toLowerCase().includes(filter.toLowerCase()))
-    : apps
+  if (!apps) return <AppShell title="Apps"><PageLoading /></AppShell>
+
+  const nameOf = (a) => a.name || a.app_name || a.repo_name || 'Unnamed'
+  const q = filter.toLowerCase()
+  const filtered = q ? apps.filter(a => nameOf(a).toLowerCase().includes(q)) : apps
+  const canCreate = can('app.create')
 
   return (
-    <Layout title="Apps">
+    <AppShell title="Apps">
       <PageHeader
         title="Apps"
-        actions={can('app.create') ? <><Link href="/dashboard/import" className="btn btn-primary">Import from GitHub</Link><Link href="/dashboard/create" className="btn btn-ghost" style={{ marginLeft: 'var(--space-2)' }}>Manual Setup</Link></> : null}
+        description={`${apps.length} app${apps.length === 1 ? '' : 's'} you can reach`}
+        actions={canCreate ? <>
+          <Button variant="outline" asChild><Link href="/dashboard/create"><SquarePen /> Manual setup</Link></Button>
+          <Button asChild><Link href="/dashboard/import"><Github /> Import from GitHub</Link></Button>
+        </> : null}
       />
-      <div className="search-bar" style={{ marginBottom: 'var(--space-3)' }}>
-        <input
-          type="text"
-          className="form-input"
-          placeholder="Search apps..."
-          value={filter}
-          onChange={e => setFilter(e.target.value)}
-        />
-      </div>
-      <Card>
-        {loading ? <div className="loading-state"><div className="spinner" /></div> : (
-          <div className="app-card-grid">
-            {filtered.length === 0 ? (
-              <p className="text-muted">No apps found.</p>
-            ) : (
-              filtered.map(a => {
-                const name = a.name || a.app_name || a.repo_name || 'Unnamed'
-                const domain = a.domain || a.domains?.[0] || ''
-                return (
-                  <Link key={name} href={`/dashboard/apps/${encodeURIComponent(name)}`} className="app-card">
-                    <div className="app-card-left">
-                      <div className="app-card-avatar">
-                        <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>
-                      </div>
-                      <div className="app-card-info">
-                        <div className="app-card-name">{name}</div>
-                        {a.description && <div className="app-card-desc">{a.description}</div>}
-                      </div>
+
+      {apps.length > 0 && (
+        <div className="relative mb-4 max-w-sm">
+          <Search className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
+          <Input className="bg-card pl-8" placeholder="Search apps" value={filter} onChange={e => setFilter(e.target.value)} />
+        </div>
+      )}
+
+      <Card className="gap-0 py-0">
+        {filtered.length === 0 ? (
+          <Empty icon={Boxes} title={apps.length ? 'No app matches' : 'No apps yet'}
+            action={!apps.length && canCreate ? <Button asChild><Link href="/dashboard/import"><Github /> Import from GitHub</Link></Button> : null}>
+            {apps.length ? 'Try another name.' : 'Import a repository and Sentinel deploys it for you.'}
+          </Empty>
+        ) : (
+          <ul className="divide-y">
+            {filtered.map(a => {
+              const name = nameOf(a)
+              const domain = a.domain || a.domains?.[0] || ''
+              return (
+                <li key={name}>
+                  <Link href={`/dashboard/apps/${encodeURIComponent(name)}`} className="group flex items-center gap-4 px-6 py-4 hover:bg-muted/60">
+                    <div className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-accent font-display text-base font-bold text-accent-foreground uppercase">
+                      {name.slice(0, 1)}
                     </div>
-                    <div className="app-card-right">
-                      {domain && <span className="text-xs text-muted">{domain}</span>}
-                      <StatusBadge status={a.status || 'unknown'} />
+                    <div className="min-w-0 flex-1">
+                      <div className="font-medium">{name}</div>
+                      <div className="truncate text-xs text-muted-foreground">{domain || a.description || a.repo_url || 'No domain'}</div>
                     </div>
+                    <StatusBadge status={a.status || 'unknown'} />
+                    <ChevronRight className="size-4 text-muted-foreground transition-transform group-hover:translate-x-0.5" />
                   </Link>
-                )
-              })
-            )}
-          </div>
+                </li>
+              )
+            })}
+          </ul>
         )}
       </Card>
-    </Layout>
+    </AppShell>
   )
 }

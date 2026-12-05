@@ -1,14 +1,23 @@
 // Alert channels for one app. Data: GET/PUT /apps/:repo/alerts, test via POST /apps/:repo/alerts/test.
 // Webhook URLs come back masked ("https://hooks.slack.com/…ab12"); sending the mask back keeps the saved secret.
 import { useState, useEffect } from 'react'
-import { Card, Badge, LoadingState } from '../ui'
-import api from '../../lib/api'
-import { useAuth } from '../../lib/AuthContext'
+import { toast } from 'sonner'
+import { Send, CircleHelp, Copy, ExternalLink } from 'lucide-react'
+import { Badge } from '@/components/ui/badge'
+import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from '@/components/ui/card'
+import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
+import { Label } from '@/components/ui/label'
+import { Checkbox } from '@/components/ui/checkbox'
+import { Switch } from '@/components/ui/switch'
+import { ErrorAlert } from '@/components/shell/parts'
+import api from '@/lib/api'
+import { useAuth } from '@/lib/AuthContext'
 
 const EVENT_LABELS = {
-  crash: 'The app crashes (includes autopsy + 24h rollback link)',
+  crash: 'The app crashes (with the autopsy and a 24h rollback link)',
   rolled_back: 'A deployment is rolled back',
-  deploy_failed: 'A deployment fails or is blocked by Pre-flight Guard',
+  deploy_failed: 'A deployment fails or Pre-flight Guard blocks it',
   quarantine: 'The app is quarantined',
 }
 
@@ -16,10 +25,9 @@ export default function AlertSettings({ repoName }) {
   const { can } = useAuth()
   const canManage = can('app.manage', repoName) // viewers can read the settings but not change them
   const [form, setForm] = useState(null)
-  const [msg, setMsg] = useState({ text: '', err: false })
+  const [error, setError] = useState('')
   const [busy, setBusy] = useState('')
-  const [showGuide, setShowGuide] = useState(false)
-  const [copiedStatus, setCopiedStatus] = useState(false)
+  const [guide, setGuide] = useState(false)
 
   useEffect(() => {
     if (!repoName) return
@@ -29,128 +37,129 @@ export default function AlertSettings({ repoName }) {
         enabled_events: s.enabled_events || [], status_page_public: !!s.status_page_public,
         available_events: s.available_events || Object.keys(EVENT_LABELS),
       }))
-      .catch(e => { setForm(null); setMsg({ text: e.message, err: true }) })
+      .catch(e => setError(e.message))
   }, [repoName])
 
-  if (!form) return <Card title="Alerts">{msg.text ? <p className="text-sm">{msg.text}</p> : <LoadingState />}</Card>
+  if (!form) return <Card><CardContent>{error ? <ErrorAlert className="mb-0">{error}</ErrorAlert> : <span className="text-sm text-muted-foreground">Loading…</span>}</CardContent></Card>
 
   const set = (patch) => setForm(f => ({ ...f, ...patch }))
-  const toggleEvent = (e) => set({
-    enabled_events: form.enabled_events.includes(e) ? form.enabled_events.filter(x => x !== e) : [...form.enabled_events, e],
-  })
+  const toggleEvent = (e) => set({ enabled_events: form.enabled_events.includes(e) ? form.enabled_events.filter(x => x !== e) : [...form.enabled_events, e] })
 
   const save = async () => {
-    setBusy('save'); setMsg({ text: '', err: false })
+    setBusy('save'); setError('')
     try {
       const s = await api.saveAlertSettings(repoName, {
         slack_url: form.slack_url, discord_url: form.discord_url,
         enabled_events: form.enabled_events, status_page_public: form.status_page_public,
       })
       set({ slack_url: s.slack_url, discord_url: s.discord_url, enabled_events: s.enabled_events, status_page_public: s.status_page_public })
-      setMsg({ text: 'Alert settings saved.', err: false })
-    } catch (e) { setMsg({ text: e.message, err: true }) } finally { setBusy('') }
+      toast.success('Alert settings saved')
+    } catch (e) { setError(e.message) } finally { setBusy('') }
   }
 
   const test = async () => {
-    setBusy('test'); setMsg({ text: '', err: false })
-    try {
-      const r = await api.sendTestAlert(repoName)
-      setMsg({ text: `Test sent to ${r.channels.join(' and ')}.`, err: false })
-    } catch (e) { setMsg({ text: e.message, err: true }) } finally { setBusy('') }
+    setBusy('test'); setError('')
+    try { const r = await api.sendTestAlert(repoName); toast.success(`Test sent to ${r.channels.join(' and ')}`) }
+    catch (e) { setError(e.message) } finally { setBusy('') }
   }
 
   const statusHref = `${process.env.NEXT_PUBLIC_BASE_PATH || ''}/status/${encodeURIComponent(repoName)}`
   const copyStatusLink = async () => {
-    try {
-      await navigator.clipboard.writeText(`${window.location.origin}${statusHref}`)
-      setCopiedStatus(true)
-      setTimeout(() => setCopiedStatus(false), 2000)
-    } catch {}
+    try { await navigator.clipboard.writeText(`${window.location.origin}${statusHref}`); toast.success('Status page link copied') }
+    catch { toast.message('Status page link', { description: `${window.location.origin}${statusHref}` }) }
   }
-
   const hasSlack = Boolean(form.slack_url && form.slack_url.trim())
   const hasDiscord = Boolean(form.discord_url && form.discord_url.trim())
 
   return (
-    <div style={{ display: 'grid', gap: 'var(--space-3)' }}>
-      <Card title="Alert Channels" actions={
-        <button type="button" className="btn btn-ghost btn-sm" onClick={() => setShowGuide(g => !g)}>
-          {showGuide ? 'Hide webhook guide' : 'How to get a webhook URL?'}
-        </button>
-      }>
-        <div style={{ display: 'grid', gap: 'var(--space-3)' }}>
-          <div style={{ display: 'flex', gap: 'var(--space-2)', flexWrap: 'wrap', alignItems: 'center' }}>
-            <Badge variant={hasSlack ? 'success' : 'default'}>Slack: {hasSlack ? 'Configured' : 'Not set'}</Badge>
-            <Badge variant={hasDiscord ? 'success' : 'default'}>Discord: {hasDiscord ? 'Configured' : 'Not set'}</Badge>
-            <Badge variant={form.status_page_public ? 'success' : 'default'}>Status Page: {form.status_page_public ? 'Public' : 'Private'}</Badge>
-            <Badge variant="info">{form.enabled_events.length} / {form.available_events.length} events enabled</Badge>
-          </div>
+    <div className="grid gap-6 lg:grid-cols-2">
+      <div className="flex flex-wrap gap-2 lg:col-span-2">
+        <Badge variant={hasSlack ? 'success' : 'secondary'}>Slack: {hasSlack ? 'connected' : 'not set'}</Badge>
+        <Badge variant={hasDiscord ? 'success' : 'secondary'}>Discord: {hasDiscord ? 'connected' : 'not set'}</Badge>
+        <Badge variant={form.status_page_public ? 'success' : 'secondary'}>Status page: {form.status_page_public ? 'public' : 'private'}</Badge>
+        <Badge variant="secondary">{form.enabled_events.length} of {form.available_events.length} events on</Badge>
+      </div>
 
-          {showGuide && (
-            <div className="card" style={{ background: 'var(--bg-subtle, rgba(255,255,255,0.02))' }}>
-              <div className="card-body text-xs" style={{ display: 'grid', gap: 6, lineHeight: 1.55 }}>
-                <div><strong>Discord (30 seconds):</strong> Open your server → Channel Settings (gear icon) → <strong>Integrations → Webhooks → New Webhook → Copy Webhook URL</strong> → paste below.</div>
-                <div><strong>Slack:</strong> Open <code>api.slack.com/apps</code> → Create App → <strong>Incoming Webhooks</strong> → Add New Webhook to Workspace → copy the <code>https://hooks.slack.com/services/...</code> URL.</div>
-              </div>
+      <Card>
+        <CardHeader>
+          <CardTitle>Where to send alerts</CardTitle>
+          <CardDescription>Leave a field empty to remove that channel. Saved URLs are hidden for safety.</CardDescription>
+        </CardHeader>
+        <CardContent className="grid gap-4">
+          <Button variant="link" size="sm" className="h-auto justify-self-start p-0" onClick={() => setGuide(g => !g)}><CircleHelp /> {guide ? 'Hide the guide' : 'How do I get a webhook URL?'}</Button>
+          {guide && (
+            <div className="grid gap-2 rounded-lg border bg-muted/40 p-3 text-xs leading-relaxed">
+              <p><strong>Discord:</strong> open the channel settings (gear icon) → Integrations → Webhooks → New Webhook → Copy Webhook URL, and paste it below.</p>
+              <p><strong>Slack:</strong> go to <code className="font-mono">api.slack.com/apps</code> → Create App → Incoming Webhooks → Add New Webhook to Workspace, and copy the <code className="font-mono">hooks.slack.com/services/…</code> URL.</p>
             </div>
           )}
-
-          <div className="form-group" style={{ margin: 0 }}>
-            <label className="form-label">Slack webhook URL</label>
-            <input className="form-input text-mono" type="text" autoComplete="off" placeholder="https://hooks.slack.com/services/…" value={form.slack_url} disabled={!canManage} onChange={e => set({ slack_url: e.target.value })} />
+          <div className="grid gap-2">
+            <Label htmlFor="slack">Slack webhook URL</Label>
+            <Input id="slack" autoComplete="off" className="font-mono text-xs" placeholder="https://hooks.slack.com/services/…" value={form.slack_url} disabled={!canManage} onChange={e => set({ slack_url: e.target.value })} />
           </div>
-          <div className="form-group" style={{ margin: 0 }}>
-            <label className="form-label">Discord webhook URL</label>
-            <input className="form-input text-mono" type="text" autoComplete="off" placeholder="https://discord.com/api/webhooks/…" value={form.discord_url} disabled={!canManage} onChange={e => set({ discord_url: e.target.value })} />
-            <p className="text-xs text-muted" style={{ margin: '4px 0 0' }}>Leave empty to disconnect a channel. Saved URLs are masked for security.</p>
+          <div className="grid gap-2">
+            <Label htmlFor="discord">Discord webhook URL</Label>
+            <Input id="discord" autoComplete="off" className="font-mono text-xs" placeholder="https://discord.com/api/webhooks/…" value={form.discord_url} disabled={!canManage} onChange={e => set({ discord_url: e.target.value })} />
           </div>
+        </CardContent>
+      </Card>
 
-          <div>
-            <div className="form-label">Send an alert when</div>
-            {form.available_events.map(e => (
-              <label key={e} style={{ display: 'flex', gap: 'var(--space-2)', alignItems: 'center', padding: '4px 0' }}>
-                <input type="checkbox" checked={form.enabled_events.includes(e)} disabled={!canManage} onChange={() => toggleEvent(e)} />
-                <span className="text-sm">{EVENT_LABELS[e] || e}</span>
-              </label>
-            ))}
-          </div>
-
-          <div style={{ paddingTop: 'var(--space-2)', borderTop: '1px solid var(--border)' }}>
-            <label style={{ display: 'flex', gap: 'var(--space-2)', alignItems: 'center' }}>
-              <input type="checkbox" checked={form.status_page_public} disabled={!canManage} onChange={e => set({ status_page_public: e.target.checked })} />
-              <span className="text-sm"><strong>Public status page</strong> (no login required)</span>
+      <Card>
+        <CardHeader>
+          <CardTitle>When to send them</CardTitle>
+          <CardDescription>Crash alerts include the autopsy and a one-click rollback link that works for 24 hours.</CardDescription>
+        </CardHeader>
+        <CardContent className="grid gap-3">
+          {form.available_events.map(e => (
+            <label key={e} className="flex items-center gap-3 text-sm">
+              <Checkbox checked={form.enabled_events.includes(e)} disabled={!canManage} onCheckedChange={() => toggleEvent(e)} />
+              {EVENT_LABELS[e] || e}
             </label>
-            <p className="text-xs text-muted" style={{ margin: '4px 0 0' }}>
-              Shows live uptime and recent incidents — never exposes logs, env vars, or commit details.
+          ))}
+        </CardContent>
+      </Card>
+
+      <Card className="lg:col-span-2">
+        <CardContent className="flex items-start gap-4">
+          <Switch id="status-page" checked={form.status_page_public} disabled={!canManage} onCheckedChange={v => set({ status_page_public: v })} />
+          <div className="grid gap-1">
+            <Label htmlFor="status-page">Public status page</Label>
+            <p className="text-sm text-muted-foreground">
+              Anyone with the link sees whether the app is up and a short list of recent incidents. Never logs, variables or commits.
             </p>
             {form.status_page_public && (
-              <div style={{ display: 'flex', gap: 'var(--space-2)', alignItems: 'center', marginTop: 8, flexWrap: 'wrap' }}>
-                <a className="btn btn-outline btn-sm" href={statusHref} target="_blank" rel="noreferrer">Open Status Page</a>
-                <button type="button" className="btn btn-ghost btn-sm" onClick={copyStatusLink}>{copiedStatus ? 'Copied!' : 'Copy link'}</button>
+              <div className="mt-1 flex flex-wrap gap-2">
+                <Button variant="outline" size="sm" asChild><a href={statusHref} target="_blank" rel="noreferrer"><ExternalLink /> Open status page</a></Button>
+                <Button variant="ghost" size="sm" onClick={copyStatusLink}><Copy /> Copy link</Button>
               </div>
             )}
           </div>
-
-          <div style={{ display: 'flex', gap: 'var(--space-2)', alignItems: 'center', flexWrap: 'wrap' }}>
-            {canManage ? (
-              <>
-                <button className="btn btn-primary" onClick={save} disabled={!!busy}>{busy === 'save' ? 'Saving…' : 'Save'}</button>
-                <button className="btn btn-outline" onClick={test} disabled={!!busy || (!hasSlack && !hasDiscord)}>{busy === 'test' ? 'Sending…' : 'Send test alert'}</button>
-              </>
-            ) : <span className="text-sm text-muted">You can see these settings but not change them.</span>}
-            {msg.text && <span className="text-sm" style={{ color: msg.err ? 'var(--danger, #c0392b)' : 'inherit' }}>{msg.text}</span>}
-          </div>
-        </div>
+        </CardContent>
+        <CardFooter className="flex-wrap gap-2 border-t">
+          {canManage ? (
+            <>
+              <Button onClick={save} disabled={!!busy}>{busy === 'save' ? 'Saving…' : 'Save'}</Button>
+              <Button variant="outline" onClick={test} disabled={!!busy || (!hasSlack && !hasDiscord)} title={!hasSlack && !hasDiscord ? 'Add a Slack or Discord URL first' : undefined}><Send /> {busy === 'test' ? 'Sending…' : 'Send test alert'}</Button>
+            </>
+          ) : <span className="text-sm text-muted-foreground">You can see these settings but not change them.</span>}
+          {error && <span className="text-sm text-destructive">{error}</span>}
+        </CardFooter>
       </Card>
 
-      <Card title="Sample Crash Alert Preview">
-        <div className="text-xs text-mono" style={{ padding: 12, borderRadius: 8, background: 'var(--bg-subtle, rgba(255,255,255,0.03))', border: '1px solid var(--border)', display: 'grid', gap: 6, lineHeight: 1.5 }}>
-          <div><strong>[Sentinel Alert] {repoName} crashed (oom / exit 137)</strong></div>
-          <div className="text-muted">Changed files: index.js · Auto-rollback: rolled back to previous working image</div>
-          <div className="text-muted">Likely cause: Out of memory (exceeded 512 MB limit)</div>
-          <div>Autopsy: <code>/sentinel/dashboard/apps/{repoName}/autopsy?id=aut_...</code></div>
-          <div>One-click Rollback (valid 24h): <code>/sentinel/rollback/&lt;signed-token&gt;</code></div>
-        </div>
+      <Card className="lg:col-span-2">
+        <CardHeader>
+          <CardTitle>What a crash alert looks like</CardTitle>
+          <CardDescription>An example. Real alerts use this app's own details.</CardDescription>
+        </CardHeader>
+        <CardContent>
+          <div className="grid gap-1 rounded-lg border-l-4 border-l-destructive bg-muted/40 p-4 text-sm">
+            <strong>[Sentinel] {repoName} crashed (out of memory, exit 137)</strong>
+            <span className="text-muted-foreground">Changed files: index.js · Rolled back to the previous working version automatically</span>
+            <span className="text-muted-foreground">Likely cause: used more than its 512 MB memory limit</span>
+            <span>Autopsy: <code className="font-mono text-xs">/sentinel/dashboard/apps/{repoName}/autopsy?id=…</code></span>
+            <span>One-click rollback (24h): <code className="font-mono text-xs">/sentinel/rollback/&lt;signed-token&gt;</code></span>
+          </div>
+        </CardContent>
       </Card>
     </div>
   )

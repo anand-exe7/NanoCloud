@@ -1,15 +1,33 @@
-// Node logs (owner only): Sentinel, pipeline, nginx, Docker and container logs of this server in one view.
+// Server logs (owner only): Sentinel, pipeline, nginx, Docker and container logs of this server in one view.
 // Data: GET /nodelogs (filters, live tail with after_id), GET /nodelogs/summary, GET /nodelogs/download, POST /nodelogs/collect.
 import { useState, useEffect, useCallback, useRef } from 'react'
-import Layout from '../../components/Layout'
-import { PageHeader, NoAccess, LoadingState } from '../../components/ui'
-import api from '../../lib/api'
-import { useAuth, useGuard } from '../../lib/AuthContext'
+import { Download, Search, Radio, TriangleAlert, ChevronDown, ArrowDown } from 'lucide-react'
+import AdminLayout from '@/components/shell/AppShell'
+import { PageHeader, PageLoading, NoAccess, ErrorAlert } from '@/components/shell/parts'
+import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
+import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
+import { cn } from '@/lib/cn'
+import api from '@/lib/api'
+import { useAuth, useGuard } from '@/lib/AuthContext'
 
-const SOURCES = [['', 'All sources'], ['sentinel', 'Sentinel'], ['pipeline', 'Pipeline'], ['nginx', 'nginx'], ['docker', 'Docker events'], ['container', 'Containers'], ['process', 'Sentinel process']]
-const LEVEL_COLOR = { error: '#FF6A5F', warn: '#F5B841', info: '#9C988C' }
+const SOURCES = [['', 'All'], ['sentinel', 'Sentinel'], ['pipeline', 'Pipeline'], ['nginx', 'nginx'], ['docker', 'Docker'], ['container', 'Containers'], ['process', 'Process']]
+const LEVEL = { error: 'bg-[#FF8A75]/15 text-[#FF8A75]', warn: 'bg-[#F2C46D]/15 text-[#F2C46D]', info: 'text-[#8F8B80]' }
+const SOURCE_TONE = { pipeline: 'text-[#7FB8FF]', nginx: 'text-[#9BE3A5]', docker: 'text-[#C9A7FF]', container: 'text-[#FFB27F]', sentinel: 'text-[#E8E4DA]', process: 'text-[#E8E4DA]' }
+// Pipeline lines repeat "[time] [LEVEL] [deploy-id]" inside the message; the columns already show that.
+const PREFIX = /^\[\d{4}-\d\d-\d\dT[^\]]+\]\s+\[\w+\]\s+(?:\[[^\]]*\]\s+)?/
+// Why a source could not be read, in plain words.
+const why = (reason = '') => (/docker\.sock|docker API|daemon/i.test(reason) ? 'Docker is not running'
+  : /not found|ENOENT/i.test(reason) ? 'log file not found on this machine' : reason)
 const EMPTY = { source: '', level: '', app: '', q: '' }
-const time = (iso) => { try { return new Date(iso).toLocaleString('en-GB', { month: 'short', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' }) } catch { return iso } }
+const ALL = '__all'
+const time = (iso) => {
+  const d = new Date(iso)
+  if (isNaN(d)) return iso
+  const t = d.toLocaleTimeString([], { hour12: false })
+  return d.toDateString() === new Date().toDateString() ? t : `${d.toLocaleDateString([], { day: '2-digit', month: 'short' })} ${t}`
+}
 
 export default function NodeLogsPage() {
   const { user, loading: authLoading } = useGuard()
@@ -17,11 +35,12 @@ export default function NodeLogsPage() {
   const allowed = can('node.view')
   const [summary, setSummary] = useState(null)
   const [lines, setLines] = useState(null)
-  const [form, setForm] = useState(EMPTY)
+  const [q, setQ] = useState('')
   const [filters, setFilters] = useState(EMPTY)
   const [live, setLive] = useState(false)
   const [more, setMore] = useState(true)
   const [error, setError] = useState('')
+  const [showWhy, setShowWhy] = useState(false)
   const box = useRef(null)
   const linesRef = useRef([])
   linesRef.current = lines || []
@@ -61,83 +80,119 @@ export default function NodeLogsPage() {
     setLines(cur => [...l, ...(cur || [])])
   }
 
-  if (authLoading || (user && !access)) return <Layout title="Node logs" admin><LoadingState /></Layout>
-  if (!allowed) return <Layout title="Node logs" admin><NoAccess title="Only owners can see the server's logs" /></Layout>
-  if (!lines) return <Layout title="Node logs" admin><LoadingState /></Layout>
+  if (authLoading || (user && !access)) return <AdminLayout title="Server logs"><PageLoading /></AdminLayout>
+  if (!allowed) return <AdminLayout title="Server logs"><NoAccess title="Only owners can see the server's logs" /></AdminLayout>
+  if (!lines) return <AdminLayout title="Server logs"><PageLoading /></AdminLayout>
 
-  const set = (k) => (e) => setForm(f => ({ ...f, [k]: e.target.value }))
-  const apply = (e) => { e.preventDefault(); setFilters({ ...form }) }
+  const setFilter = (k) => (v) => setFilters(f => ({ ...f, [k]: v }))
   const download = () => api.download('/nodelogs/download', filters, 'sentinel-node-logs.log').catch(e => setError(e.message))
   const src = summary ? summary.sources : {}
+  const count = (id) => { const c = src[id]; return c ? c.error + c.warn + c.info : 0 }
+  const errors = (id) => (src[id] ? src[id].error : 0)
+  const active = Object.values(filters).some(Boolean)
+  const unread = summary?.last_run?.status ? Object.entries(summary.last_run.status).filter(([, s]) => !s.ok) : []
 
   return (
-    <Layout title="Node logs" admin>
+    <AdminLayout title="Server logs">
       <PageHeader
-        title="Node logs"
-        description="The logs of this server: Sentinel, deploy pipelines, nginx, Docker events and your apps' containers. Secrets and link tokens are masked."
-        actions={<div style={{ display: 'flex', gap: 'var(--space-2)' }}>
-          <button className={`btn ${live ? 'btn-primary' : 'btn-outline'}`} onClick={() => setLive(v => !v)} aria-pressed={live}>{live ? '● Live' : 'Live tail'}</button>
-          <button className="btn btn-outline" onClick={download}>Download</button>
-        </div>}
+        title="Server logs"
+        description={`Sentinel, deploy pipelines, nginx, Docker and your app containers, in one place. Secrets are masked. Kept ${summary ? summary.retention_days : '—'} days.`}
+        actions={<>
+          <Button variant={live ? 'default' : 'outline'} onClick={() => setLive(v => !v)} aria-pressed={live}>
+            <Radio className={cn(live && 'animate-pulse')} /> {live ? 'Live' : 'Live tail'}
+          </Button>
+          <Button variant="outline" onClick={download}><Download /> Download</Button>
+        </>}
       />
 
-      <div style={{ display: 'flex', gap: 'var(--space-2)', flexWrap: 'wrap', marginBottom: 'var(--space-3)' }}>
-        {SOURCES.slice(1).map(([id, label]) => {
-          const c = src[id] || { error: 0, warn: 0, info: 0 }
-          const total = c.error + c.warn + c.info
-          return (
-            <button key={id} type="button" className="badge badge-neutral" onClick={() => { const f = { ...form, source: id }; setForm(f); setFilters(f) }}
-              style={{ cursor: 'pointer', padding: '4px 10px', border: filters.source === id ? '2px solid var(--accent)' : undefined }}>
-              {label}: {total}{c.error ? <span style={{ color: 'var(--red)', marginLeft: 6 }}>{c.error} errors</span> : null}
-            </button>
-          )
-        })}
-        <span className="text-xs text-muted" style={{ alignSelf: 'center' }}>last 24 hours · kept {summary ? summary.retention_days : '-'} days</span>
-      </div>
+      <Tabs value={filters.source || ALL} onValueChange={v => setFilter('source')(v === ALL ? '' : v)} className="mb-3">
+        <TabsList className="h-auto flex-wrap">
+          {SOURCES.map(([id, label]) => (
+            <TabsTrigger key={id || ALL} value={id || ALL} className="gap-1.5">
+              {label}
+              {id && <span className="text-xs text-muted-foreground tabular-nums">{count(id)}</span>}
+              {id && errors(id) > 0 && <span className="size-1.5 rounded-full bg-destructive" aria-label={`${errors(id)} errors`} />}
+            </TabsTrigger>
+          ))}
+        </TabsList>
+      </Tabs>
 
-      <form onSubmit={apply} className="card" style={{ marginBottom: 'var(--space-3)' }}>
-        <div className="card-body" style={{ display: 'grid', gap: 'var(--space-3)', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', alignItems: 'end' }}>
-          <label className="form-group" style={{ margin: 0 }}><span className="form-label">Source</span>
-            <select className="form-input" value={form.source} onChange={set('source')}>{SOURCES.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select>
-          </label>
-          <label className="form-group" style={{ margin: 0 }}><span className="form-label">Level</span>
-            <select className="form-input" value={form.level} onChange={set('level')}>
-              <option value="">Any level</option><option value="error">Errors</option><option value="warn">Warnings</option><option value="info">Info</option>
-            </select>
-          </label>
-          <label className="form-group" style={{ margin: 0 }}><span className="form-label">App</span>
-            <select className="form-input" value={form.app} onChange={set('app')}>
-              <option value="">Any app</option>{(summary?.apps || []).map(a => <option key={a} value={a}>{a}</option>)}
-            </select>
-          </label>
-          <label className="form-group" style={{ margin: 0, gridColumn: 'span 2' }}><span className="form-label">Search</span>
-            <input className="form-input" value={form.q} onChange={set('q')} placeholder="e.g. 502, ECONNREFUSED, oom" maxLength={200} />
-          </label>
-          <div style={{ display: 'flex', gap: 'var(--space-2)' }}>
-            <button type="submit" className="btn btn-primary">Apply</button>
-            {Object.values(filters).some(Boolean) && <button type="button" className="btn btn-ghost" onClick={() => { setForm(EMPTY); setFilters(EMPTY) }}>Clear</button>}
-          </div>
+      <form onSubmit={e => { e.preventDefault(); setFilter('q')(q.trim()) }} className="mb-4 flex flex-wrap items-center gap-2">
+        <div className="relative w-full sm:w-72">
+          <Search className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
+          <Input className="pl-8" placeholder="Search, e.g. 502 or oom, press Enter" value={q} maxLength={200} onChange={e => setQ(e.target.value)} />
         </div>
+        <Select value={filters.level || ALL} onValueChange={v => setFilter('level')(v === ALL ? '' : v)}>
+          <SelectTrigger className="w-full sm:w-36"><SelectValue /></SelectTrigger>
+          <SelectContent>
+            <SelectItem value={ALL}>Any level</SelectItem>
+            <SelectItem value="error">Errors</SelectItem>
+            <SelectItem value="warn">Warnings</SelectItem>
+            <SelectItem value="info">Info</SelectItem>
+          </SelectContent>
+        </Select>
+        <Select value={filters.app || ALL} onValueChange={v => setFilter('app')(v === ALL ? '' : v)}>
+          <SelectTrigger className="w-full sm:w-40"><SelectValue /></SelectTrigger>
+          <SelectContent>
+            <SelectItem value={ALL}>Any app</SelectItem>
+            {(summary?.apps || []).map(a => <SelectItem key={a} value={a}>{a}</SelectItem>)}
+          </SelectContent>
+        </Select>
+        <button type="submit" className="sr-only">Search</button>
+        {active && <Button type="button" variant="ghost" onClick={() => { setQ(''); setFilters(EMPTY) }}>Clear</Button>}
       </form>
 
-      {error && <p className="text-sm" role="alert" style={{ color: 'var(--red)' }}>{error}</p>}
-      {summary?.last_run?.status && Object.entries(summary.last_run.status).filter(([, s]) => !s.ok).map(([k, s]) => (
-        <p key={k} className="text-xs text-muted" style={{ margin: '0 0 4px' }}>{k.replace('_', ' ')}: {s.reason}</p>
-      ))}
+      <ErrorAlert>{error}</ErrorAlert>
+      {unread.length > 0 && (
+        <div className="mb-4 rounded-lg border border-warning/30 bg-warning-soft px-4 py-2.5 text-sm">
+          <button type="button" onClick={() => setShowWhy(v => !v)} className="flex w-full items-center gap-2 text-left">
+            <TriangleAlert className="size-4 shrink-0 text-warning" />
+            <span className="flex-1">
+              <span className="font-medium">{unread.length} source{unread.length === 1 ? '' : 's'} not available: </span>
+              <span className="text-muted-foreground">{[...new Set(unread.map(([, st]) => why(st.reason)))].join(' · ')}</span>
+            </span>
+            <ChevronDown className={cn('size-4 shrink-0 text-muted-foreground transition-transform', showWhy && 'rotate-180')} />
+          </button>
+          {showWhy && (
+            <ul className="mt-2 grid gap-1 border-t border-warning/20 pt-2 text-xs">
+              {unread.map(([k, st]) => (
+                <li key={k} className="grid gap-0.5 sm:grid-cols-[8rem_1fr]">
+                  <span className="font-medium">{k.replace('_', ' ')}</span>
+                  <span className="break-words font-mono text-muted-foreground">{st.reason}</span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
 
-      <div ref={box} style={{ background: '#121210', color: '#E8E4DA', borderRadius: 14, border: '2px solid #121210', padding: 'var(--space-3)', height: '62vh', minHeight: 320, overflow: 'auto', fontFamily: 'var(--font-mono)', fontSize: 12.5, lineHeight: 1.55 }}
-        role="log" aria-live={live ? 'polite' : 'off'}>
-        {more && lines.length > 0 && <button type="button" className="btn btn-ghost btn-sm" onClick={older} style={{ color: '#E8E4DA', marginBottom: 8 }}>Load older lines</button>}
-        {lines.length === 0 && <div style={{ color: '#9C988C' }}>No lines yet{Object.values(filters).some(Boolean) ? ' for these filters' : ''}. Lines are collected every 15 seconds.</div>}
-        {lines.map(l => (
-          <div key={l.id} style={{ display: 'flex', gap: 10, whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>
-            <span style={{ color: '#6E6A60', flexShrink: 0 }}>{time(l.at)}</span>
-            <span style={{ color: LEVEL_COLOR[l.level], flexShrink: 0, width: 42 }}>{l.level.toUpperCase()}</span>
-            <span style={{ color: '#FFB089', flexShrink: 0 }}>{l.source}{l.app ? `/${l.app}` : ''}</span>
-            <span style={{ color: l.level === 'error' ? '#FFD2CC' : undefined }}>{l.message}</span>
-          </div>
-        ))}
+      <div className="overflow-hidden rounded-xl border bg-[#121210] shadow-sm">
+        <div className="flex items-center justify-between gap-3 border-b border-white/10 px-4 py-2 text-xs text-[#8F8B80]">
+          <span>{lines.length} line{lines.length === 1 ? '' : 's'}{active ? ' matching your filters' : ''}</span>
+          <span className="flex items-center gap-3">
+            {live && <span className="flex items-center gap-1.5 text-[#9BE3A5]"><span className="size-1.5 animate-pulse rounded-full bg-[#9BE3A5]" /> following</span>}
+            <button type="button" onClick={scrollDown} className="flex items-center gap-1 hover:text-white"><ArrowDown className="size-3.5" /> Latest</button>
+          </span>
+        </div>
+        <div ref={box} role="log" aria-live={live ? 'polite' : 'off'}
+          className="h-[62vh] min-h-80 overflow-auto py-2 font-mono text-xs leading-relaxed text-[#E8E4DA]">
+          {more && lines.length > 0 && (
+            <div className="px-4 pb-2"><button type="button" onClick={older} className="rounded-md border border-white/15 px-2.5 py-1 text-[#8F8B80] hover:text-white">Load older lines</button></div>
+          )}
+          {lines.length === 0 && <p className="px-4 text-[#8F8B80]">No lines yet{active ? ' for these filters' : ''}. Lines are collected every 15 seconds.</p>}
+          {lines.map(l => (
+            <div key={l.id} className={cn('grid grid-cols-[5.5rem_3.25rem_minmax(0,9rem)_1fr] items-baseline gap-3 px-4 py-0.5 hover:bg-white/5',
+              l.level === 'error' && 'bg-[#FF8A75]/[0.06]')}>
+              <span className="text-[#8F8B80] tabular-nums" title={l.at}>{time(l.at)}</span>
+              <span className={cn('rounded px-1 text-center text-[10px] font-semibold uppercase', LEVEL[l.level])}>{l.level}</span>
+              <span className={cn('truncate', SOURCE_TONE[l.source] || 'text-[#E8E4DA]')} title={`${l.source}${l.app ? `/${l.app}` : ''}`}>
+                {l.source}{l.app ? <span className="text-[#8F8B80]">/{l.app}</span> : ''}
+              </span>
+              <span className={cn('min-w-0 break-words whitespace-pre-wrap', l.level === 'error' && 'text-[#FF8A75]')}>{String(l.message).replace(PREFIX, '')}</span>
+            </div>
+          ))}
+        </div>
       </div>
-    </Layout>
+    </AdminLayout>
   )
 }

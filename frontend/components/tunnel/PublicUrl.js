@@ -1,15 +1,48 @@
 // Free public URL for one app through a Cloudflare tunnel (quick or named token).
 // Data: GET/POST /apps/:repo/tunnel. Permissions are enforced on the server (app.manage).
 import { useState, useEffect, useCallback } from 'react'
-import { Card, Badge, LoadingState } from '../ui'
-import api from '../../lib/api'
-import { useAuth } from '../../lib/AuthContext'
-import { formatDate } from '../../lib/utils'
+import { toast } from 'sonner'
+import { Copy, ExternalLink, Globe, TriangleAlert, BookOpen, Power } from 'lucide-react'
+import { Card, CardAction, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from '@/components/ui/card'
+import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
+import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
+import { Label } from '@/components/ui/label'
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
+import { ErrorAlert } from '@/components/shell/parts'
+import api from '@/lib/api'
+import { useAuth } from '@/lib/AuthContext'
+import { formatDate } from '@/lib/utils'
 
 const HOURS = [[1, '1 hour'], [4, '4 hours'], [24, '24 hours'], [72, '3 days'], [168, '7 days']]
 const STATUS = {
-  running: ['success', 'Public'], starting: ['warning', 'Starting'], restarting: ['warning', 'Restarting'],
-  error: ['error', 'Error'], stopped: ['neutral', 'Off'],
+  running: ['success', 'public'], starting: ['warning', 'starting'], restarting: ['warning', 'restarting'],
+  error: ['danger', 'error'], stopped: ['secondary', 'off'],
+}
+
+function Guide({ repoName, serviceHint }) {
+  return (
+    <div className="grid gap-3 rounded-lg border bg-muted/40 p-4 text-sm">
+      <div>
+        <div className="font-medium">Why a named tunnel?</div>
+        <p className="text-muted-foreground">
+          Quick tunnels give a random <code className="font-mono">*.trycloudflare.com</code> link that changes on every restart. A named tunnel gives a permanent HTTPS
+          domain (like <code className="font-mono">{repoName}.yourdomain.com</code>) that survives restarts and needs no open router ports. Sentinel stores the token encrypted.
+        </p>
+      </div>
+      <div>
+        <div className="font-medium">How to connect your domain</div>
+        <ol className="mt-1 ml-4 grid list-decimal gap-1 text-muted-foreground">
+          <li>Add your domain to a free Cloudflare account, then open Cloudflare Zero Trust (<code className="font-mono">one.dash.cloudflare.com</code>), Networks, Tunnels, Create a tunnel, Cloudflared.</li>
+          <li>Copy only the long token after <code className="font-mono">--token</code> (starts with <code className="font-mono">eyJ</code>), paste it in step 1 and press Verify and connect.</li>
+          <li>Back in Cloudflare press Next and add a Public Hostname pointing to <code className="font-mono">{serviceHint}</code> (type HTTP).</li>
+          <li>Paste that <code className="font-mono">https://</code> address into Sentinel and press Save URL.</li>
+        </ol>
+      </div>
+    </div>
+  )
 }
 
 export default function PublicUrl({ repoName }) {
@@ -17,14 +50,13 @@ export default function PublicUrl({ repoName }) {
   const canSwitch = can('app.manage', repoName)
   const [s, setS] = useState(null)
   const [mode, setMode] = useState('quick')
-  const [hours, setHours] = useState(24)
+  const [hours, setHours] = useState('24')
   const [token, setToken] = useState('')
   const [publicUrl, setPublicUrl] = useState('')
   const [editingUrl, setEditingUrl] = useState(false)
   const [showGuide, setShowGuide] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  const [copied, setCopied] = useState(false)
 
   const load = useCallback(() => api.getTunnel(repoName).then((data) => {
     setS(data)
@@ -39,35 +71,30 @@ export default function PublicUrl({ repoName }) {
     return () => clearInterval(id)
   }, [s, load])
 
-  const startTunnel = async () => {
-    setBusy(true); setError(''); setCopied(false)
+  const start = async () => {
+    setBusy(true); setError('')
     try {
       const payload = mode === 'named'
         ? { enabled: true, mode: 'named', ...(token.trim() ? { token: token.trim() } : {}), ...(publicUrl.trim() ? { public_url: publicUrl.trim() } : {}) }
-        : { enabled: true, mode: 'quick', hours }
-      const next = await api.setTunnel(repoName, payload)
-      setS(next)
-      setToken('') // never keep raw token in component state after saving
+        : { enabled: true, mode: 'quick', hours: Number(hours) }
+      setS(await api.setTunnel(repoName, payload))
+      setToken('') // never keep the raw token in component state after saving
       setEditingUrl(false)
     } catch (e) { setError(e.message); load() } finally { setBusy(false) }
   }
 
-  const savePublicUrl = async (e) => {
+  const saveUrl = async (e) => {
     e.preventDefault()
     if (!publicUrl.trim()) return
     setBusy(true); setError('')
-    try {
-      const next = await api.setTunnel(repoName, { update_url: true, public_url: publicUrl.trim() })
-      setS(next)
-      setEditingUrl(false)
-    } catch (err) { setError(err.message) } finally { setBusy(false) }
+    try { setS(await api.setTunnel(repoName, { update_url: true, public_url: publicUrl.trim() })); setEditingUrl(false); toast.success('Public URL saved') }
+    catch (err) { setError(err.message) } finally { setBusy(false) }
   }
 
-  const stopTunnel = async (clearToken = false) => {
-    setBusy(true); setError(''); setCopied(false)
+  const stop = async (clearToken = false) => {
+    setBusy(true); setError('')
     try {
-      const next = await api.setTunnel(repoName, { enabled: false, clear_token: clearToken })
-      setS(next)
+      setS(await api.setTunnel(repoName, { enabled: false, clear_token: clearToken }))
       setEditingUrl(false)
       if (clearToken) { setToken(''); setPublicUrl(''); setMode('quick') }
     } catch (e) { setError(e.message); load() } finally { setBusy(false) }
@@ -75,183 +102,121 @@ export default function PublicUrl({ repoName }) {
 
   const copy = async () => {
     if (!s?.url) return
-    try { await navigator.clipboard.writeText(s.url); setCopied(true) } catch { setCopied(false) }
+    try { await navigator.clipboard.writeText(s.url); toast.success('Link copied') } catch { toast.error('Could not copy. Select the link and copy it.') }
   }
 
-  if (!s) return <Card title="Public URL">{error ? <p className="text-sm" style={{ color: 'var(--red)' }}>{error}</p> : <LoadingState />}</Card>
+  if (!s) return <Card><CardContent>{error ? <ErrorAlert className="mb-0">{error}</ErrorAlert> : <span className="text-sm text-muted-foreground">Loading…</span>}</CardContent></Card>
 
   const [variant, label] = STATUS[s.status] || STATUS.stopped
   const on = s.status === 'running'
-  const isNamedRunning = on && s.mode === 'named'
+  const named = on && s.mode === 'named'
   const serviceHint = s.local_service_url || 'http://127.0.0.1:4000'
-  const needsHostnameStep = isNamedRunning && !s.url
+  const needsHostname = named && !s.url
 
   return (
-    <Card title="Public URL" actions={<Badge variant={variant}>{isNamedRunning ? (s.url ? 'Custom Domain' : 'Token Verified') : label}</Badge>}>
-      <div style={{ display: 'grid', gap: 'var(--space-3)' }}>
-        <p className="text-sm" style={{ margin: 0 }}>
-          Share this app on the internet through a <strong>Cloudflare Tunnel</strong> — works behind home/office NAT with no open firewall ports and automatic HTTPS.
-        </p>
+    <Card>
+      <CardHeader>
+        <CardTitle>Public URL</CardTitle>
+        <CardDescription>Share this app on the internet through a Cloudflare Tunnel: works behind NAT, no open ports, automatic HTTPS.</CardDescription>
+        <CardAction><Badge variant={variant}>{named ? (s.url ? 'custom domain' : 'token verified') : label}</Badge></CardAction>
+      </CardHeader>
 
+      <CardContent className="grid gap-4">
         {!s.available ? (
-          <div className="card" style={{ borderColor: 'var(--yellow)' }}>
-            <div className="card-body text-sm" style={{ display: 'grid', gap: 6 }}>
-              <strong>cloudflared is not installed on this server.</strong>
-              <span>{s.install_help}</span>
-            </div>
-          </div>
+          <Alert className="border-warning/30 bg-warning-soft text-warning">
+            <TriangleAlert />
+            <AlertTitle>cloudflared is not installed on this server</AlertTitle>
+            <AlertDescription className="text-warning [overflow-wrap:anywhere]">{s.install_help}</AlertDescription>
+          </Alert>
         ) : on ? (
-          <div style={{ display: 'grid', gap: 'var(--space-2)' }}>
+          <div className="grid gap-3">
             {s.url && !editingUrl ? (
-              <div style={{ display: 'flex', gap: 'var(--space-2)', flexWrap: 'wrap' }}>
-                <input className="form-input text-mono" readOnly value={s.url} onFocus={e => e.target.select()} style={{ flex: '1 1 280px' }} aria-label="Public URL" />
-                <button className="btn btn-outline" onClick={copy}>{copied ? 'Copied' : 'Copy link'}</button>
-                <a className="btn btn-outline" href={s.url} target="_blank" rel="noopener noreferrer">Open</a>
-                {isNamedRunning && canSwitch && (
-                  <button className="btn btn-ghost btn-sm" onClick={() => { setPublicUrl(s.url || ''); setEditingUrl(true) }}>Edit URL</button>
-                )}
+              <div className="flex flex-wrap gap-2">
+                <div className="relative min-w-0 flex-1">
+                  <Globe className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-success" />
+                  <Input readOnly value={s.url} onFocus={e => e.target.select()} className="pl-8 font-mono" aria-label="Public URL" />
+                </div>
+                <Button variant="outline" onClick={copy}><Copy /> Copy</Button>
+                <Button variant="outline" asChild><a href={s.url} target="_blank" rel="noopener noreferrer"><ExternalLink /> Open</a></Button>
+                {named && canSwitch && <Button variant="ghost" onClick={() => { setPublicUrl(s.url || ''); setEditingUrl(true) }}>Edit URL</Button>}
               </div>
-            ) : isNamedRunning && canSwitch ? (
-              <form onSubmit={savePublicUrl} style={{ display: 'grid', gap: 'var(--space-2)' }}>
-                <p className="text-xs" style={{ margin: 0, color: 'var(--green, #22c55e)' }}>
-                  ✓ Connector verified &amp; live with Cloudflare! Now click <strong>Next</strong> in Cloudflare Zero Trust, add a <strong>Public Hostname</strong> pointing to <code>{serviceHint}</code>, then save your URL here:
-                </p>
-                <div style={{ display: 'flex', gap: 'var(--space-2)', flexWrap: 'wrap' }}>
-                  <input
-                    type="text"
-                    className="form-input text-mono"
-                    placeholder={`https://${repoName}.yourdomain.com`}
-                    value={publicUrl}
-                    onChange={e => setPublicUrl(e.target.value)}
-                    style={{ flex: '1 1 260px' }}
-                  />
-                  <button type="submit" className="btn btn-primary btn-sm" disabled={busy || !publicUrl.trim()}>
-                    {busy ? 'Saving…' : 'Save URL'}
-                  </button>
-                  {s.url && (
-                    <button type="button" className="btn btn-ghost btn-sm" onClick={() => setEditingUrl(false)}>Cancel</button>
-                  )}
+            ) : named && canSwitch ? (
+              <form onSubmit={saveUrl} className="grid gap-2">
+                <p className="text-sm text-success">The connector is verified and live. In Cloudflare, add a Public Hostname pointing to <code className="font-mono">{serviceHint}</code>, then save the address here:</p>
+                <div className="flex flex-wrap gap-2">
+                  <Input className="min-w-0 flex-1 font-mono" placeholder={`https://${repoName}.yourdomain.com`} value={publicUrl} onChange={e => setPublicUrl(e.target.value)} />
+                  <Button type="submit" disabled={busy || !publicUrl.trim()}>{busy ? 'Saving…' : 'Save URL'}</Button>
+                  {s.url && <Button type="button" variant="ghost" onClick={() => setEditingUrl(false)}>Cancel</Button>}
                 </div>
               </form>
-            ) : (
-              <p className="text-sm" style={{ margin: 0 }}>Named Cloudflare tunnel connected.</p>
-            )}
-            <span className="text-xs text-muted">
+            ) : <p className="text-sm">Named Cloudflare tunnel connected.</p>}
+            <p className="text-xs text-muted-foreground">
               Connected since {formatDate(s.started_at)}
               {s.mode === 'named'
-                ? ' · permanent named tunnel (stays on across restarts until switched off)'
+                ? ' · permanent: stays on across restarts until switched off'
                 : ` · switches itself off ${formatDate(s.expires_at)}${s.via === 'nginx' ? ' · goes through nginx, so canary and blue-green weights apply' : ' · goes straight to the app’s port'}`}
-            </span>
+            </p>
           </div>
         ) : (
-          <p className="text-sm text-muted" style={{ margin: 0 }}>
-            {s.status === 'error' && s.error ? <span style={{ color: 'var(--red)' }}>Last attempt failed: {s.error}</span>
+          <p className={s.status === 'error' ? 'text-sm text-destructive' : 'text-sm text-muted-foreground'}>
+            {s.status === 'error' && s.error ? `Last attempt failed: ${s.error}`
               : s.status === 'starting' || s.status === 'restarting' ? 'Connecting to Cloudflare…'
                 : s.stop_reason ? `Off: ${s.stop_reason}` : 'Off. Nobody outside your server can reach the app through a tunnel.'}
           </p>
         )}
 
-        {s.available && (canSwitch ? (
-          on ? (
-            <div style={{ display: 'flex', gap: 'var(--space-2)', alignItems: 'center', flexWrap: 'wrap' }}>
-              <button className="btn btn-danger" onClick={() => stopTunnel(false)} disabled={busy}>{busy ? 'Stopping…' : 'Switch off'}</button>
-              {s.has_token && (
-                <button className="btn btn-ghost btn-sm" onClick={() => stopTunnel(true)} disabled={busy}>Disconnect &amp; forget token</button>
-              )}
-            </div>
-          ) : (
-            <div style={{ display: 'grid', gap: 'var(--space-3)' }}>
-              <div style={{ display: 'flex', gap: 'var(--space-2)', flexWrap: 'wrap' }}>
-                <button
-                  type="button"
-                  className={`btn btn-sm ${mode === 'quick' ? 'btn-primary' : 'btn-outline'}`}
-                  onClick={() => setMode('quick')}
-                >
-                  Quick tunnel (no account)
-                </button>
-                <button
-                  type="button"
-                  className={`btn btn-sm ${mode === 'named' ? 'btn-primary' : 'btn-outline'}`}
-                  onClick={() => setMode('named')}
-                >
-                  Named tunnel (custom domain)
-                </button>
-              </div>
-
-              {mode === 'quick' ? (
-                <div style={{ display: 'flex', gap: 'var(--space-2)', alignItems: 'center', flexWrap: 'wrap' }}>
-                  <select className="form-input" value={hours} onChange={e => setHours(Number(e.target.value))} style={{ width: 'auto' }} aria-label="Switch off after">
-                    {HOURS.map(([v, l]) => <option key={v} value={v}>Off after {l}</option>)}
-                  </select>
-                  <button className="btn btn-primary" onClick={startTunnel} disabled={busy}>{busy ? 'Starting…' : 'Make public'}</button>
+        {s.available && !on && canSwitch && (
+          <Tabs value={mode} onValueChange={setMode}>
+            <TabsList>
+              <TabsTrigger value="quick">Quick tunnel (no account)</TabsTrigger>
+              <TabsTrigger value="named">Named tunnel (your domain)</TabsTrigger>
+            </TabsList>
+            <TabsContent value="quick" className="grid gap-3 pt-2">
+              <div className="flex flex-wrap items-end gap-2">
+                <div className="grid gap-2">
+                  <Label>Switch off after</Label>
+                  <Select value={hours} onValueChange={setHours}>
+                    <SelectTrigger className="w-40"><SelectValue /></SelectTrigger>
+                    <SelectContent>{HOURS.map(([v, l]) => <SelectItem key={v} value={String(v)}>{l}</SelectItem>)}</SelectContent>
+                  </Select>
                 </div>
-              ) : (
-                <div style={{ display: 'grid', gap: 'var(--space-2)' }}>
-                  <div className="form-group" style={{ margin: 0 }}>
-                    <label className="form-label">Step 1 — Cloudflare Tunnel Token {s.has_token && <span className="text-xs text-muted">(encrypted token already saved)</span>}</label>
-                    <input
-                      type="password"
-                      className="form-input text-mono"
-                      placeholder={s.has_token ? 'Leave blank to reuse saved encrypted token, or paste a new one' : 'Paste eyJhIjoi... token from Cloudflare'}
-                      value={token}
-                      onChange={e => setToken(e.target.value)}
-                      autoComplete="off"
-                    />
-                  </div>
-                  <div className="form-group" style={{ margin: 0 }}>
-                    <label className="form-label">Step 2 — Public URL <span className="text-xs text-muted">(optional now — you can save this after verifying the token)</span></label>
-                    <input
-                      type="text"
-                      className="form-input text-mono"
-                      placeholder={`https://${repoName}.yourdomain.com`}
-                      value={publicUrl}
-                      onChange={e => setPublicUrl(e.target.value)}
-                    />
-                  </div>
-                  <div style={{ display: 'flex', gap: 'var(--space-2)', alignItems: 'center', flexWrap: 'wrap' }}>
-                    <button className="btn btn-primary" onClick={startTunnel} disabled={busy || (!token.trim() && !s.has_token)}>
-                      {busy ? 'Verifying & connecting…' : (publicUrl.trim() ? 'Verify & Connect' : 'Verify & Connect Token')}
-                    </button>
-                    {s.has_token && (
-                      <button type="button" className="btn btn-ghost btn-sm" onClick={() => stopTunnel(true)} disabled={busy}>Forget saved token</button>
-                    )}
-                    <button type="button" className="btn btn-ghost btn-sm" onClick={() => setShowGuide(g => !g)}>
-                      {showGuide ? 'Hide setup guide' : 'Why use this & how to get a token?'}
-                    </button>
-                  </div>
-                </div>
-              )}
-            </div>
-          )
-        ) : <p className="text-xs text-muted" style={{ margin: 0 }}>Only people who can manage this app can switch the public URL.</p>)}
-
-        {(showGuide || needsHostnameStep || (mode === 'named' && !on && !s.has_token)) && (
-          <div className="card" style={{ background: 'var(--bg-subtle, rgba(255,255,255,0.02))' }}>
-            <div className="card-body text-xs" style={{ display: 'grid', gap: 8, lineHeight: 1.55 }}>
-              <div>
-                <strong>Why use a Named Tunnel?</strong>
-                <div className="text-muted">
-                  Quick tunnels give a random <code>*.trycloudflare.com</code> link that changes every restart. A Named Tunnel gives you a <strong>permanent custom HTTPS domain</strong> (e.g. <code>{repoName}.yourdomain.com</code>) that survives restarts and works behind NAT/firewalls with <strong>zero open router ports</strong> — <code>cloudflared</code> opens an outbound encrypted link to Cloudflare&apos;s edge, and Sentinel encrypts your token at rest with your keyring.
-                </div>
+                <Button onClick={start} disabled={busy}><Globe /> {busy ? 'Starting…' : 'Make public'}</Button>
               </div>
-              <div>
-                <strong>How to connect your domain (exact order):</strong>
-                <ol style={{ margin: '4px 0 0 18px', padding: 0, display: 'grid', gap: 4 }}>
-                  <li>Add your domain to a free Cloudflare account, then open <strong>Cloudflare Zero Trust</strong> (<code>one.dash.cloudflare.com</code>) → <strong>Networks → Tunnels → Create a tunnel → Cloudflared</strong>.</li>
-                  <li>Copy only the long token after <code>--token</code> / <code>install</code> (starts with <code>eyJ...</code>), paste it in <strong>Step 1</strong> above (leave Public URL blank), and click <strong>Verify &amp; Connect Token</strong> — Cloudflare will detect the connector and unlock its <strong>Next</strong> button.</li>
-                  <li>Click <strong>Next</strong> in Cloudflare → add a <strong>Public Hostname</strong> (e.g. <code>{repoName}.yourdomain.com</code>) pointing to Service URL <code>{serviceHint}</code> (Type: <code>HTTP</code>) → Save.</li>
-                  <li>Paste that <code>https://{repoName}.yourdomain.com</code> URL into Sentinel and click <strong>Save URL</strong> (no disconnect needed).</li>
-                </ol>
+              <p className="text-xs text-warning">Temporary address. {s.note}</p>
+            </TabsContent>
+            <TabsContent value="named" className="grid gap-4 pt-2">
+              <div className="grid gap-2">
+                <Label htmlFor="tunnel-token">1. Cloudflare tunnel token {s.has_token && <span className="font-normal text-muted-foreground">(an encrypted token is saved)</span>}</Label>
+                <Input id="tunnel-token" type="password" autoComplete="off" className="font-mono" value={token} onChange={e => setToken(e.target.value)}
+                  placeholder={s.has_token ? 'Leave empty to reuse the saved token, or paste a new one' : 'Paste the eyJ… token from Cloudflare'} />
               </div>
-            </div>
-          </div>
+              <div className="grid gap-2">
+                <Label htmlFor="tunnel-url">2. Public URL <span className="font-normal text-muted-foreground">(optional now, you can save it after verifying)</span></Label>
+                <Input id="tunnel-url" className="font-mono" placeholder={`https://${repoName}.yourdomain.com`} value={publicUrl} onChange={e => setPublicUrl(e.target.value)} />
+              </div>
+              <div className="flex flex-wrap gap-2">
+                <Button onClick={start} disabled={busy || (!token.trim() && !s.has_token)}>{busy ? 'Verifying…' : 'Verify and connect'}</Button>
+                {s.has_token && <Button variant="ghost" onClick={() => stop(true)} disabled={busy}>Forget saved token</Button>}
+                <Button variant="ghost" onClick={() => setShowGuide(g => !g)}><BookOpen /> {showGuide ? 'Hide guide' : 'How to get a token'}</Button>
+              </div>
+            </TabsContent>
+          </Tabs>
         )}
 
-        {error && <p className="text-sm" style={{ color: 'var(--red)', margin: 0 }}>{error}</p>}
-        {mode === 'quick' && !isNamedRunning && (
-          <p className="text-xs" style={{ margin: 0, color: 'var(--yellow)' }}>⚠ Temporary address. {s.note}</p>
-        )}
-      </div>
+        {(showGuide || needsHostname || (mode === 'named' && !on && !s.has_token && canSwitch)) && s.available && <Guide repoName={repoName} serviceHint={serviceHint} />}
+        <ErrorAlert className="mb-0">{error}</ErrorAlert>
+      </CardContent>
+
+      {s.available && (on || !canSwitch) && (
+        <CardFooter className="gap-2 border-t">
+          {canSwitch ? (
+            <>
+              <Button variant="destructive" onClick={() => stop(false)} disabled={busy}><Power /> {busy ? 'Stopping…' : 'Switch off'}</Button>
+              {s.has_token && <Button variant="ghost" onClick={() => stop(true)} disabled={busy}>Disconnect and forget token</Button>}
+            </>
+          ) : <span className="text-xs text-muted-foreground">Only people who can manage this app can switch the public URL.</span>}
+        </CardFooter>
+      )}
     </Card>
   )
 }

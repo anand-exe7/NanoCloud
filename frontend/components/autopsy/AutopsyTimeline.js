@@ -3,10 +3,15 @@
 //   commit: { bad, good, changed_files[], diff_stat }, rolled_back_to, rollback_status, alert_sent,
 //   suggestions[], ai_root_cause }
 import { useState } from 'react'
-import { Card, Badge, MetricsGrid, Terminal } from '../ui'
+import { Siren, GitCompareArrows, Undo2, BellRing, Sparkles } from 'lucide-react'
+import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
+import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
+import { LogBox } from '@/components/shell/parts'
 import FixSuggestions from './FixSuggestions'
-import api from '../../lib/api'
-import { formatDate } from '../../lib/utils'
+import { cn } from '@/lib/cn'
+import api from '@/lib/api'
+import { formatDate } from '@/lib/utils'
 
 const REASON = {
   oom: 'Ran out of memory',
@@ -15,21 +20,22 @@ const REASON = {
   health_fail: 'Stopped answering health checks',
 }
 const ROLLBACK = {
-  success: { variant: 'success', text: 'Rolled back automatically' },
-  failed: { variant: 'danger', text: 'Automatic rollback failed' },
-  pending: { variant: 'warning', text: 'Rollback in progress' },
-  none: { variant: 'default', text: 'No rollback was possible' },
+  success: ['success', 'Rolled back automatically'],
+  failed: ['danger', 'Automatic rollback failed'],
+  pending: ['warning', 'Rollback in progress'],
+  none: ['secondary', 'No rollback was possible'],
 }
 
-function Step({ title, badge, children, last }) {
+function Step({ icon: Icon, tone, title, children, last }) {
   return (
-    <div className="timeline-item" style={last ? { paddingBottom: 0 } : undefined}>
-      <div className="timeline-marker">{badge}</div>
-      <div className="timeline-content">
-        <div><strong>{title}</strong></div>
-        {children}
+    <li className="relative flex gap-4 pb-6 last:pb-0">
+      {!last && <span className="absolute top-9 bottom-0 left-[17px] w-px bg-border" aria-hidden />}
+      <span className={cn('flex size-9 shrink-0 items-center justify-center rounded-full', tone)}><Icon className="size-4" /></span>
+      <div className="min-w-0 flex-1 pt-1.5">
+        <div className="font-medium">{title}</div>
+        <div className="mt-1 grid gap-1 text-sm">{children}</div>
       </div>
-    </div>
+    </li>
   )
 }
 
@@ -42,7 +48,7 @@ export default function AutopsyTimeline({ autopsy, onChange }) {
   const files = Array.isArray(commit.changed_files) ? commit.changed_files : []
   const metrics = autopsy.metrics || {}
   const logs = Array.isArray(autopsy.log_tail) ? autopsy.log_tail : []
-  const rb = ROLLBACK[autopsy.rollback_status] || ROLLBACK.none
+  const [rbVariant, rbText] = ROLLBACK[autopsy.rollback_status] || ROLLBACK.none
 
   const explain = async () => {
     setExplaining(true); setExplainError('')
@@ -53,80 +59,80 @@ export default function AutopsyTimeline({ autopsy, onChange }) {
   }
 
   return (
-    <div style={{ display: 'grid', gap: 'var(--space-3)' }}>
-      <MetricsGrid metrics={[
-        { label: 'Cause', value: <Badge variant="danger">{REASON[autopsy.reason] || autopsy.reason}</Badge> },
-        { label: 'Exit Code', value: autopsy.exit_code != null ? `${autopsy.exit_code}${autopsy.oom_killed ? ' (OOM)' : ''}` : (autopsy.oom_killed ? 'OOM' : '-') },
-        { label: 'CPU / Memory', value: `${Math.round(metrics.cpu_percent || 0)}% / ${Math.round(metrics.mem_percent || 0)}%` },
-        { label: 'Recovery', value: <Badge variant={rb.variant}>{autopsy.rollback_status}</Badge> },
-      ]} />
-
-      <Card title={`${autopsy.repo_name} — incident timeline`} actions={
-        <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
-          <code className="text-xs text-muted">{autopsy.id}</code>
-          {autopsy.drill && <Badge variant="info">DRILL</Badge>}
-        </div>
-      }>
-        <div className="timeline">
-          <Step title={REASON[autopsy.reason] || 'Crash detected'} badge={<Badge variant="danger">Crash</Badge>}>
-            <div className="text-xs text-muted">
-              {autopsy.detected_at ? formatDate(autopsy.detected_at) : ''}
-              {autopsy.deployment_id ? ` · deployment ${autopsy.deployment_id}` : ''}
-              {autopsy.exit_code != null ? ` · exit code ${autopsy.exit_code}` : ''}
-              {autopsy.oom_killed ? ' · OOM killed (exceeded 512 MB limit)' : ''}
-            </div>
-          </Step>
-
-          <Step title="What changed" badge={<Badge variant="info">Code</Badge>}>
-            {commit.bad ? (
-              <div style={{ display: 'grid', gap: 6 }}>
-                <div className="text-sm">
-                  <code className="text-mono">{String(commit.good || 'previous').slice(0, 7)}</code> → <code className="text-mono">{String(commit.bad).slice(0, 7)}</code>
-                  {files.length ? ` · ${files.length} file(s) changed` : ''}
-                </div>
-                {files.length > 0 && (
-                  <div>
-                    {files.slice(0, 12).map(f => <div key={f} className="text-mono text-xs text-muted">{f}</div>)}
-                    {files.length > 12 && <div className="text-xs text-muted">and {files.length - 12} more</div>}
-                  </div>
+    <div className="grid gap-6 lg:grid-cols-5">
+      <div className="grid grid-cols-2 gap-3 lg:col-span-5 lg:grid-cols-4">
+        {[
+          ['Cause', <Badge key="c" variant="danger">{REASON[autopsy.reason] || autopsy.reason || 'unknown'}</Badge>],
+          ['Exit code', autopsy.exit_code != null ? `${autopsy.exit_code}${autopsy.oom_killed ? ' (out of memory)' : ''}` : autopsy.oom_killed ? 'out of memory' : '—'],
+          ['CPU / memory before', `${Math.round(metrics.cpu_percent || 0)}% / ${Math.round(metrics.mem_percent || 0)}%`],
+          ['Recovery', <Badge key="r" variant={rbVariant}>{autopsy.rollback_status || 'none'}</Badge>],
+        ].map(([label, value]) => (
+          <Card key={label} className="gap-1.5 py-4">
+            <CardHeader className="px-4">
+              <CardDescription>{label}</CardDescription>
+              <CardTitle className="truncate text-base font-semibold tabular-nums">{value}</CardTitle>
+            </CardHeader>
+          </Card>
+        ))}
+      </div>
+      <div className="grid content-start gap-6 lg:col-span-3">
+        <Card>
+          <CardHeader>
+            <CardTitle className="flex items-center gap-2">{autopsy.repo_name}{autopsy.drill && <Badge variant="info">drill</Badge>}</CardTitle>
+            <CardDescription>{autopsy.detected_at ? formatDate(autopsy.detected_at) : ''}{autopsy.deployment_id ? ` · deployment ${autopsy.deployment_id}` : ''}</CardDescription>
+          </CardHeader>
+          <CardContent>
+            <ol>
+              <Step icon={Siren} tone="bg-destructive/10 text-destructive" title={REASON[autopsy.reason] || 'Crash detected'}>
+                <span className="text-muted-foreground">
+                  {autopsy.exit_code != null ? `Exit code ${autopsy.exit_code}` : ''}{autopsy.oom_killed ? ' · killed for going over its 512 MB memory limit' : ''}
+                </span>
+                {(metrics.cpu_percent != null || metrics.mem_percent != null) && (
+                  <span>Just before: CPU {Math.round(metrics.cpu_percent || 0)}%, memory {Math.round(metrics.mem_percent || 0)}% of its limit.</span>
                 )}
-                {commit.diff_stat && (
-                  <pre className="text-mono text-xs" style={{ margin: 0, padding: 10, borderRadius: 8, background: 'var(--bg-subtle, rgba(255,255,255,0.03))', border: '1px solid var(--border)', overflow: 'auto' }}>{commit.diff_stat}</pre>
-                )}
-              </div>
-            ) : <div className="text-sm text-muted">No git commit diff available for this deployment.</div>}
-          </Step>
+              </Step>
+              <Step icon={GitCompareArrows} tone="bg-accent text-accent-foreground" title="What changed">
+                {commit.bad ? (
+                  <>
+                    <span><code className="font-mono">{String(commit.good || 'previous').slice(0, 7)}</code> → <code className="font-mono">{String(commit.bad).slice(0, 7)}</code>{files.length ? `, ${files.length} file(s) changed` : ''}</span>
+                    {files.slice(0, 12).map(f => <code key={f} className="font-mono text-xs text-muted-foreground">{f}</code>)}
+                    {files.length > 12 && <span className="text-xs text-muted-foreground">and {files.length - 12} more</span>}
+                    {commit.diff_stat && <pre className="mt-1 overflow-auto rounded-md border bg-muted/40 p-2.5 font-mono text-xs">{commit.diff_stat}</pre>}
+                  </>
+                ) : <span className="text-muted-foreground">No commit information was recorded.</span>}
+              </Step>
+              <Step icon={Undo2} tone={rbVariant === 'success' ? 'bg-success-soft text-success' : 'bg-secondary text-foreground'} title="Recovery">
+                <span><Badge variant={rbVariant}>{rbText}</Badge>{autopsy.rolled_back_to ? <span className="ml-2 text-muted-foreground">to <code className="font-mono text-xs">{autopsy.rolled_back_to}</code></span> : null}</span>
+              </Step>
+              <Step icon={BellRing} tone="bg-secondary text-foreground" title="Alert" last>
+                <span className="text-muted-foreground">{autopsy.alert_sent ? 'Your team was alerted, with a link to this autopsy and a 24h rollback link.' : 'No alert was sent. Add Slack or Discord in the app\'s Settings → Alerts to get crash alerts.'}</span>
+              </Step>
+            </ol>
+          </CardContent>
+        </Card>
+        <Card>
+          <CardHeader><CardTitle>Last {logs.length} log lines before the crash</CardTitle><CardDescription>Secrets are masked.</CardDescription></CardHeader>
+          <CardContent><LogBox lines={logs} empty="No logs were captured." /></CardContent>
+        </Card>
+      </div>
 
-          <Step title="Recovery" badge={<Badge variant={rb.variant}>Rollback</Badge>}>
-            <div className="text-sm">{rb.text}{autopsy.rolled_back_to ? <> to <code className="text-mono">{autopsy.rolled_back_to}</code></> : ''}.</div>
-          </Step>
-
-          <Step title="Alert" badge={<Badge variant={autopsy.alert_sent ? 'success' : 'default'}>Alert</Badge>} last>
-            <div className="text-sm">{autopsy.alert_sent ? 'Your team was alerted with a link to this autopsy and a 24h rollback link.' : 'No alert was sent (configure Slack or Discord in the Alerts tab to receive crash notifications).'}</div>
-          </Step>
-        </div>
-      </Card>
-
-      <FixSuggestions repoName={autopsy.repo_name} suggestions={autopsy.suggestions} />
-
-      <Card title="Root cause (AI)" actions={!autopsy.ai_root_cause && !autopsy.drill ? <button className="btn btn-outline btn-sm" onClick={explain} disabled={explaining}>{explaining ? 'Asking…' : 'Explain with AI'}</button> : null}>
-        {autopsy.ai_root_cause ? (
-          <>
-            <p className="text-sm" style={{ whiteSpace: 'pre-wrap' }}>{autopsy.ai_root_cause}</p>
-            <p className="text-xs text-muted">AI-generated: please verify.</p>
-          </>
-        ) : (
-          <p className="text-muted text-sm" style={{ margin: 0 }}>{explainError || 'Optional. Set AI_ROOT_CAUSE=1 and ANTHROPIC_API_KEY on the server to generate a plain-English root-cause summary.'}</p>
-        )}
-      </Card>
-
-      <Card title={`Captured logs (${logs.length} redacted lines before crash)`}>
-        {logs.length === 0 ? <p className="text-muted">No logs were captured.</p> : (
-          <div style={{ maxHeight: 360, overflow: 'auto' }}>
-            <Terminal lines={logs} id={`autopsy-${autopsy.id}`} />
-          </div>
-        )}
-      </Card>
+      <div className="grid content-start gap-6 lg:col-span-2">
+        <FixSuggestions repoName={autopsy.repo_name} suggestions={autopsy.suggestions} />
+        <Card>
+          <CardHeader>
+            <CardTitle className="flex items-center gap-2"><Sparkles className="size-4 text-primary" /> Root cause</CardTitle>
+            <CardDescription>{autopsy.ai_root_cause ? 'AI-generated: please verify.' : 'Optional. Set AI_ROOT_CAUSE=1 and ANTHROPIC_API_KEY on the server for a plain-English summary. Crash data leaves your server when used.'}</CardDescription>
+            {!autopsy.ai_root_cause && !autopsy.drill && (
+              <CardAction><Button variant="outline" size="sm" onClick={explain} disabled={explaining}>{explaining ? 'Asking…' : 'Explain with AI'}</Button></CardAction>
+            )}
+          </CardHeader>
+          {(autopsy.ai_root_cause || explainError) && (
+            <CardContent>
+              {autopsy.ai_root_cause ? <p className="text-sm whitespace-pre-wrap">{autopsy.ai_root_cause}</p> : <p className="text-sm text-destructive">{explainError}</p>}
+            </CardContent>
+          )}
+        </Card>
+      </div>
     </div>
   )
 }

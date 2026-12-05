@@ -6,11 +6,28 @@
 // itself if the new version fails its health checks. This panel lets a team pick that strategy, watch a rollout and
 // step in. What each role may do is decided by the server; the buttons just follow it.
 import { useState, useEffect, useCallback, useRef } from 'react'
-import { Card, Badge, LoadingState, Modal } from '../ui'
-import api from '../../lib/api'
-import { useAuth } from '../../lib/AuthContext'
-import { formatDate } from '../../lib/utils'
+import { toast } from 'sonner'
+import { TriangleAlert, ArrowLeftRight } from 'lucide-react'
+import { Card, CardAction, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from '@/components/ui/card'
+import { Alert, AlertDescription } from '@/components/ui/alert'
+import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
+import { Label } from '@/components/ui/label'
+import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { ErrorAlert } from '@/components/shell/parts'
+import { cn } from '@/lib/cn'
+import api from '@/lib/api'
+import { useAuth } from '@/lib/AuthContext'
+import { formatDate } from '@/lib/utils'
 
+const STRATEGIES = [
+  ['standard', 'Standard', 'The new version replaces the running one once it is healthy.'],
+  ['canary', 'Canary', 'The new version starts with a small share of traffic and grows step by step. If it fails its health checks it is removed and the old version keeps serving.'],
+  ['bluegreen', 'Blue-green', 'The new version (green) starts next to the running one (blue) and takes all traffic at once. Blue stays warm, so switching back is instant.'],
+]
 const PRESETS = [
   { id: 'careful', label: 'Careful: 5% → 25% → 50% → 100%', steps: [5, 25, 50, 100] },
   { id: 'standard', label: 'Standard: 10% → 50% → 100%', steps: [10, 50, 100] },
@@ -19,67 +36,73 @@ const PRESETS = [
 ]
 const STEP_SECONDS = [[30, '30 seconds'], [60, '1 minute'], [120, '2 minutes'], [300, '5 minutes'], [600, '10 minutes']]
 const ERROR_LIMITS = [[0.01, '1%'], [0.05, '5%'], [0.1, '10%'], [0.2, '20%']]
-const ACTIVE = ['running', 'promoting', 'promote_failed']
 const HOLD_SECONDS = [[60, '1 minute'], [300, '5 minutes'], [900, '15 minutes'], [3600, '1 hour'], [14400, '4 hours']]
+const ACTIVE = ['running', 'promoting', 'promote_failed']
+const OUTCOME = { promoted: ['success', 'promoted'], aborted: ['danger', 'aborted'], promote_failed: ['danger', 'promotion failed'], promoting: ['warning', 'promoting'], running: ['info', 'running'] }
 
 const presetOf = (steps) => (PRESETS.find(p => JSON.stringify(p.steps) === JSON.stringify(steps)) || {}).id || 'custom'
 const mmss = (s) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`
+const Outcome = ({ status }) => { const [v, l] = OUTCOME[status] || OUTCOME.running; return <Badge variant={v}>{l}</Badge> }
+
+// A Select over [value, label] pairs that also shows a saved value not in the list.
+function Choice({ id, label, hint, value, options, disabled, onChange, format }) {
+  const opts = options.some(([v]) => v === value) ? options : [[value, format(value)], ...options]
+  return (
+    <div className="grid gap-2">
+      <Label htmlFor={id}>{label}</Label>
+      <Select value={String(value)} onValueChange={v => onChange(Number(v))} disabled={disabled}>
+        <SelectTrigger id={id} className="w-full"><SelectValue /></SelectTrigger>
+        <SelectContent>{opts.map(([v, l]) => <SelectItem key={v} value={String(v)}>{l}</SelectItem>)}</SelectContent>
+      </Select>
+      {hint && <p className="text-xs text-muted-foreground">{hint}</p>}
+    </div>
+  )
+}
 
 function SplitBar({ weight }) {
   const w = Math.max(0, Math.min(100, weight || 0))
   return (
-    <div>
-      <div style={{ display: 'flex', height: 22, borderRadius: 6, overflow: 'hidden', border: '1px solid var(--border)' }} role="img" aria-label={`${100 - w}% old version, ${w}% new version`}>
-        <div style={{ width: `${100 - w}%`, background: 'var(--surface-2, #e8e4da)', transition: 'width .4s' }} />
-        <div style={{ width: `${w}%`, background: 'var(--signal, #FF4F00)', transition: 'width .4s' }} />
+    <div className="grid gap-1.5">
+      <div className="flex h-3 overflow-hidden rounded-full bg-secondary" role="img" aria-label={`${100 - w}% old version, ${w}% new version`}>
+        <div className="bg-primary transition-all duration-500" style={{ width: `${w}%`, marginLeft: 'auto' }} />
       </div>
-      <div style={{ display: 'flex', justifyContent: 'space-between' }} className="text-xs text-muted">
-        <span>Old version {100 - w}%</span><span>New version {w}%</span>
-      </div>
+      <div className="flex justify-between text-xs text-muted-foreground"><span>Old version {100 - w}%</span><span>New version {w}%</span></div>
     </div>
   )
 }
 
-function ProbeLine({ label, probe }) {
-  const w = probe.window
-  return (
-    <div className="text-sm">
-      <strong>{label}</strong>{' '}
-      {w.probes === 0 ? <span className="text-muted">no checks yet in this step</span>
-        : <span>{w.probes - w.failed} of {w.probes} health checks passed in this step{w.failed ? ` (${Math.round(w.error_rate * 100)}% failed)` : ''}</span>}
-    </div>
-  )
-}
-
-// Blue-green: the two versions side by side, the one serving traffic highlighted.
-function BlueGreenCards({ cur }) {
+function BlueGreen({ cur }) {
   const box = (name, color, label, port, serving) => (
-    <div style={{ flex: '1 1 200px', border: `2px solid ${serving ? color : 'var(--border)'}`, borderRadius: 12, padding: 'var(--space-3)', background: serving ? `${color}14` : 'transparent' }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-        <strong style={{ color }}>{name}</strong>
-        {serving ? <Badge variant="success">Serving 100%</Badge> : <Badge variant="neutral">Warm, no traffic</Badge>}
+    <div className={cn('flex-1 rounded-lg border-2 p-4', serving ? 'border-current bg-current/5' : 'border-border')} style={{ color }}>
+      <div className="flex items-center justify-between gap-2">
+        <span className="font-semibold">{name}</span>
+        {serving ? <Badge variant="success">serving 100%</Badge> : <Badge variant="secondary">warm, no traffic</Badge>}
       </div>
-      <div className="text-sm" style={{ marginTop: 4 }}>{label}</div>
-      <div className="text-xs text-muted text-mono">port {port}</div>
+      <div className="mt-1 text-sm text-foreground">{label}</div>
+      <div className="font-mono text-xs text-muted-foreground">port {port}</div>
     </div>
   )
   return (
-    <div style={{ display: 'flex', gap: 'var(--space-3)', flexWrap: 'wrap' }}>
+    <div className="flex flex-col gap-3 sm:flex-row">
       {box('Blue', '#2D5BFF', 'Old version (was running)', cur.stable.port, cur.serving === 'blue')}
       {box('Green', '#13804A', 'New version (this deployment)', cur.canary.port, cur.serving === 'green')}
     </div>
   )
 }
 
-function outcomeBadge(status) {
-  if (status === 'promoted') return <Badge variant="success">Promoted</Badge>
-  if (status === 'aborted') return <Badge variant="danger">Aborted</Badge>
-  if (status === 'promote_failed') return <Badge variant="danger">Promotion failed</Badge>
-  if (status === 'promoting') return <Badge variant="warning">Promoting</Badge>
-  return <Badge variant="info">Running</Badge>
+function Probe({ label, probe }) {
+  const w = probe.window
+  return (
+    <div className="text-sm">
+      <span className="font-medium">{label}</span>{' '}
+      {w.probes === 0 ? <span className="text-muted-foreground">no checks yet in this step</span>
+        : <span>{w.probes - w.failed} of {w.probes} health checks passed{w.failed ? ` (${Math.round(w.error_rate * 100)}% failed)` : ''}</span>}
+    </div>
+  )
 }
 
-export default function CanaryPanel({ repoName }) {
+// part: 'strategy' (the settings card), 'rollouts' (the latest and earlier rollouts) or 'all'.
+export default function CanaryPanel({ repoName, part = 'all' }) {
   const { can } = useAuth()
   const canManage = can('app.manage', repoName)
   const canDeploy = can('app.deploy', repoName)
@@ -87,7 +110,7 @@ export default function CanaryPanel({ repoName }) {
   const [data, setData] = useState(null)
   const [form, setForm] = useState(null)
   const [dirty, setDirty] = useState(false)
-  const [msg, setMsg] = useState({ text: '', err: false })
+  const [error, setError] = useState('')
   const [busy, setBusy] = useState('')
   const [confirm, setConfirm] = useState(null) // 'promote' | 'abort'
   const [reason, setReason] = useState('')
@@ -103,9 +126,8 @@ export default function CanaryPanel({ repoName }) {
         if (!dirtyRef.current) setForm({ ...d.strategy })
         setLeft(d.current && d.current.seconds_to_next_step != null ? d.current.seconds_to_next_step : null)
       })
-      .catch(e => setMsg({ text: e.message, err: true }))
+      .catch(e => setError(e.message))
   }, [repoName])
-
   useEffect(() => { load() }, [load])
 
   // Poll while a rollout is active; tick the countdown every second in between.
@@ -117,14 +139,15 @@ export default function CanaryPanel({ repoName }) {
     return () => { clearInterval(poll); clearInterval(tick) }
   }, [active, load])
 
-  if (!data || !form) return <Card title="Deploy strategy">{msg.text ? <p className="text-sm">{msg.text}</p> : <LoadingState />}</Card>
+  if ((!data || !form) && part === 'rollouts') return null
+  if (!data || !form) return <Card><CardContent>{error ? <ErrorAlert className="mb-0">{error}</ErrorAlert> : <span className="text-sm text-muted-foreground">Loading…</span>}</CardContent></Card>
 
   const cur = data.current
   const ready = data.ready || { ok: false }
-  const setF = (patch) => { setForm(f => ({ ...f, ...patch })); setDirty(true); setMsg({ text: '', err: false }) }
+  const setF = (patch) => { setForm(f => ({ ...f, ...patch })); setDirty(true); setError('') }
 
   const save = async () => {
-    setBusy('save'); setMsg({ text: '', err: false })
+    setBusy('save'); setError('')
     try {
       await api.setStrategy(repoName, {
         strategy: form.strategy, steps: form.steps, step_seconds: form.step_seconds, max_error_rate: form.max_error_rate,
@@ -132,194 +155,191 @@ export default function CanaryPanel({ repoName }) {
       })
       setDirty(false)
       await load()
-      setMsg({
-        text: form.strategy === 'canary' ? 'Saved. The next deployment will start as a canary.'
-          : form.strategy === 'bluegreen' ? 'Saved. The next deployment starts as green next to the running (blue) version.'
-            : 'Saved. Deployments replace the running version directly.',
-        err: false,
+      toast.success('Strategy saved', {
+        description: form.strategy === 'canary' ? 'The next deployment starts as a canary.'
+          : form.strategy === 'bluegreen' ? 'The next deployment starts as green next to the running (blue) version.'
+            : 'Deployments replace the running version directly.',
       })
-    } catch (e) { setMsg({ text: e.message, err: true }) } finally { setBusy('') }
+    } catch (e) { setError(e.message) } finally { setBusy('') }
   }
 
   const act = async (kind) => {
-    setBusy(kind); setMsg({ text: '', err: false })
+    setBusy(kind); setError('')
     try {
       if (kind === 'promote') await api.promoteCanary(repoName)
       else if (kind === 'blue' || kind === 'green') await api.switchBlueGreen(repoName, kind)
       else await api.abortCanary(repoName, reason.trim() || undefined)
       setConfirm(null); setReason('')
       await load()
-    } catch (e) { setMsg({ text: e.message, err: true }); setConfirm(null) } finally { setBusy('') }
+    } catch (e) { setError(e.message); setConfirm(null) } finally { setBusy('') }
   }
 
   const history = (data.history || []).filter(h => !cur || h.id !== cur.id)
+  const notReady = !ready.ok && form.strategy !== 'standard'
 
   return (
     <>
-      <Card title="Deploy strategy">
-        <div style={{ display: 'grid', gap: 'var(--space-3)' }}>
-          <div>
-            {[['standard', 'Standard', 'The new version replaces the running one once it is healthy.'],
-              ['canary', 'Canary', 'The new version starts with a small share of traffic and grows step by step. If it fails its health checks it is removed and the old version keeps serving.'],
-              ['bluegreen', 'Blue-green', 'The new version (green) starts next to the running one (blue) and takes all traffic at once. Blue stays warm, so switching back is instant. If green fails its health checks, traffic goes back to blue by itself.']].map(([id, name, help]) => (
-              <label key={id} style={{ display: 'flex', gap: 'var(--space-2)', alignItems: 'flex-start', padding: '6px 0' }}>
-                <input type="radio" name="strategy" checked={form.strategy === id} disabled={!canManage} onChange={() => setF({ strategy: id })} />
-                <span><strong>{name}</strong><br /><span className="text-xs text-muted">{help}</span></span>
-              </label>
+      {part !== 'rollouts' && <Card>
+        <CardHeader>
+          <CardTitle>Deploy strategy</CardTitle>
+          <CardDescription>How a new version takes over from the running one.</CardDescription>
+        </CardHeader>
+        <CardContent className="grid gap-6">
+          <RadioGroup value={form.strategy} onValueChange={v => setF({ strategy: v })} disabled={!canManage} className="grid gap-3 md:grid-cols-3">
+            {STRATEGIES.map(([id, name, help]) => (
+              <Label key={id} htmlFor={`s-${id}`}
+                className={cn('flex cursor-pointer flex-col items-start gap-2 rounded-lg border p-4 font-normal transition-colors hover:bg-muted/50',
+                  form.strategy === id && 'border-primary bg-accent/50')}>
+                <span className="flex items-center gap-2 font-medium"><RadioGroupItem value={id} id={`s-${id}`} /> {name}</span>
+                <span className="text-xs leading-relaxed text-muted-foreground">{help}</span>
+              </Label>
             ))}
-          </div>
-
-          {form.strategy === 'bluegreen' && (
-            <div style={{ display: 'grid', gap: 'var(--space-3)' }}>
-              <div className="form-group">
-                <label className="form-label">Keep blue warm (instant switch back) for</label>
-                <select className="form-input" disabled={!canManage} value={form.bluegreen_hold_seconds} onChange={e => setF({ bluegreen_hold_seconds: Number(e.target.value) })}>
-                  {!HOLD_SECONDS.some(([v]) => v === form.bluegreen_hold_seconds) && <option value={form.bluegreen_hold_seconds}>{form.bluegreen_hold_seconds} seconds</option>}
-                  {HOLD_SECONDS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
-                </select>
-                <p className="text-xs text-muted">After that, if green stayed healthy, it becomes the running version with no downtime and blue is removed.</p>
-              </div>
-              {!ready.ok && (
-                <p className="text-sm" style={{ color: 'var(--warning, #b7791f)', margin: 0 }}>
-                  Blue-green cannot run for this app yet, so deployments will be standard until it can. {ready.reason}
-                </p>
-              )}
-            </div>
-          )}
+          </RadioGroup>
 
           {form.strategy === 'canary' && (
-            <div style={{ display: 'grid', gap: 'var(--space-3)' }}>
-              <div className="form-group">
-                <label className="form-label">Traffic steps</label>
-                <select className="form-input" disabled={!canManage} value={presetOf(form.steps)} onChange={e => { const p = PRESETS.find(x => x.id === e.target.value); if (p) setF({ steps: p.steps }) }}>
-                  {presetOf(form.steps) === 'custom' && <option value="custom">Custom: {form.steps.join('% → ')}%</option>}
-                  {PRESETS.map(p => <option key={p.id} value={p.id}>{p.label}</option>)}
-                </select>
+            <div className="grid gap-4 md:grid-cols-3">
+              <div className="grid gap-2">
+                <Label htmlFor="c-steps">Traffic steps</Label>
+                <Select value={presetOf(form.steps)} disabled={!canManage} onValueChange={v => { const p = PRESETS.find(x => x.id === v); if (p) setF({ steps: p.steps }) }}>
+                  <SelectTrigger id="c-steps" className="w-full"><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    {presetOf(form.steps) === 'custom' && <SelectItem value="custom">Custom: {form.steps.join('% → ')}%</SelectItem>}
+                    {PRESETS.map(p => <SelectItem key={p.id} value={p.id}>{p.label}</SelectItem>)}
+                  </SelectContent>
+                </Select>
               </div>
-              <div className="form-group">
-                <label className="form-label">Each step must stay healthy for</label>
-                <select className="form-input" disabled={!canManage} value={form.step_seconds} onChange={e => setF({ step_seconds: Number(e.target.value) })}>
-                  {!STEP_SECONDS.some(([v]) => v === form.step_seconds) && <option value={form.step_seconds}>{form.step_seconds} seconds</option>}
-                  {STEP_SECONDS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
-                </select>
-              </div>
-              <div className="form-group">
-                <label className="form-label">Abort if more of the new version&apos;s health checks fail than</label>
-                <select className="form-input" disabled={!canManage} value={form.max_error_rate} onChange={e => setF({ max_error_rate: Number(e.target.value) })}>
-                  {!ERROR_LIMITS.some(([v]) => v === form.max_error_rate) && <option value={form.max_error_rate}>{Math.round(form.max_error_rate * 1000) / 10}%</option>}
-                  {ERROR_LIMITS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
-                </select>
-                <p className="text-xs text-muted">It also aborts after 3 failed checks in a row, or if the new version stops running.</p>
-              </div>
-              {!ready.ok && (
-                <p className="text-sm" style={{ color: 'var(--warning, #b7791f)', margin: 0 }}>
-                  Canary cannot run for this app yet, so deployments will be standard until it can. {ready.reason}
-                </p>
-              )}
+              <Choice id="c-secs" label="Each step must stay healthy for" value={form.step_seconds} options={STEP_SECONDS}
+                disabled={!canManage} onChange={v => setF({ step_seconds: v })} format={v => `${v} seconds`} />
+              <Choice id="c-err" label="Abort if health checks fail more than" value={form.max_error_rate} options={ERROR_LIMITS}
+                disabled={!canManage} onChange={v => setF({ max_error_rate: v })} format={v => `${Math.round(v * 1000) / 10}%`}
+                hint="It also aborts after 3 failed checks in a row, or if the new version stops." />
             </div>
           )}
 
-          <div style={{ display: 'flex', gap: 'var(--space-2)', alignItems: 'center', flexWrap: 'wrap' }}>
-            {canManage
-              ? <button className="btn btn-primary" onClick={save} disabled={!dirty || busy === 'save'}>{busy === 'save' ? 'Saving…' : 'Save strategy'}</button>
-              : <span className="text-sm text-muted">You can see the strategy but not change it.</span>}
-            {msg.text && <span className="text-sm" style={{ color: msg.err ? 'var(--danger, #c0392b)' : 'inherit' }}>{msg.text}</span>}
-          </div>
-        </div>
-      </Card>
+          {form.strategy === 'bluegreen' && (
+            <div className="max-w-sm">
+              <Choice id="bg-hold" label="Keep blue warm for" value={form.bluegreen_hold_seconds} options={HOLD_SECONDS}
+                disabled={!canManage} onChange={v => setF({ bluegreen_hold_seconds: v })} format={v => `${v} seconds`}
+                hint="After that, if green stayed healthy, it becomes the running version and blue is removed." />
+            </div>
+          )}
 
-      {cur && (
-        <Card title="Latest rollout" actions={outcomeBadge(cur.status)}>
-          <div style={{ display: 'grid', gap: 'var(--space-3)' }}>
+          {notReady && (
+            <Alert className="border-warning/30 bg-warning-soft text-warning">
+              <TriangleAlert />
+              <AlertDescription className="text-warning">This strategy cannot run for this app yet, so deployments stay standard until it can. {ready.reason}</AlertDescription>
+            </Alert>
+          )}
+          <ErrorAlert className="mb-0">{error}</ErrorAlert>
+        </CardContent>
+        <CardFooter className="border-t">
+          {canManage
+            ? <Button onClick={save} disabled={!dirty || busy === 'save'}>{busy === 'save' ? 'Saving…' : 'Save strategy'}</Button>
+            : <span className="text-sm text-muted-foreground">You can see the strategy but not change it.</span>}
+        </CardFooter>
+      </Card>}
+
+      {part !== 'strategy' && cur && (
+        <Card>
+          <CardHeader>
+            <CardTitle>Latest rollout</CardTitle>
+            <CardDescription>{cur.note}</CardDescription>
+            <CardAction><Outcome status={cur.status} /></CardAction>
+          </CardHeader>
+          <CardContent className="grid gap-4">
             {cur.mode === 'bluegreen' && ACTIVE.includes(cur.status)
-              ? <BlueGreenCards cur={cur} />
+              ? <BlueGreen cur={cur} />
               : <SplitBar weight={ACTIVE.includes(cur.status) ? cur.weight : (cur.status === 'promoted' ? 100 : 0)} />}
 
             {cur.status === 'running' && cur.mode === 'bluegreen' && (
-              <div className="text-sm">
+              <p className="text-sm">
                 {cur.serving === 'green'
                   ? <>Green is serving. {left != null ? <>Blue stays warm for <strong>{mmss(left)}</strong> more; then green becomes final if it stays healthy.</> : 'Waiting for health checks.'}</>
-                  : <>Traffic is back on blue. Green keeps running so you can switch to it again, or abort to remove it.</>}
-              </div>
+                  : 'Traffic is back on blue. Green keeps running so you can switch to it again, or abort to remove it.'}
+              </p>
             )}
             {cur.status === 'running' && cur.mode !== 'bluegreen' && (
-              <div className="text-sm">
-                Step <strong>{cur.step_index + 1}</strong> of {cur.steps.length} ({cur.steps.join('% → ')}%) ·{' '}
-                {left != null ? <>next step in <strong>{mmss(left)}</strong> if it stays healthy</> : 'waiting'}
-              </div>
+              <p className="text-sm">Step <strong>{cur.step_index + 1}</strong> of {cur.steps.length} ({cur.steps.join('% → ')}%) · {left != null ? <>next step in <strong>{mmss(left)}</strong> if it stays healthy</> : 'waiting'}</p>
             )}
-            {cur.status === 'promoting' && <p className="text-sm" style={{ margin: 0 }}>Promoting: all traffic is on the new version while the old container is replaced. No downtime.</p>}
-            {(cur.status === 'aborted' || cur.status === 'promote_failed') && cur.abort_reason && (
-              <p className="text-sm" style={{ margin: 0, color: 'var(--danger, #c0392b)' }}>{cur.abort_reason}</p>
-            )}
-            {cur.status === 'promoted' && <p className="text-sm" style={{ margin: 0 }}>The new version is now the running version.</p>}
+            {cur.status === 'promoting' && <p className="text-sm">Promoting: all traffic is on the new version while the old container is replaced. No downtime.</p>}
+            {(cur.status === 'aborted' || cur.status === 'promote_failed') && cur.abort_reason && <p className="text-sm text-destructive">{cur.abort_reason}</p>}
+            {cur.status === 'promoted' && <p className="text-sm">The new version is now the running version.</p>}
 
             {ACTIVE.includes(cur.status) && (
-              <div style={{ display: 'grid', gap: 4 }}>
-                <ProbeLine label={cur.mode === 'bluegreen' ? 'Green (new):' : 'New version:'} probe={cur.canary} />
-                <ProbeLine label={cur.mode === 'bluegreen' ? 'Blue (old):' : 'Old version:'} probe={cur.stable} />
+              <div className="grid gap-1 rounded-lg bg-muted/50 p-3">
+                <Probe label={cur.mode === 'bluegreen' ? 'Green (new):' : 'New version:'} probe={cur.canary} />
+                <Probe label={cur.mode === 'bluegreen' ? 'Blue (old):' : 'Old version:'} probe={cur.stable} />
               </div>
             )}
 
-            {ACTIVE.includes(cur.status) && cur.status !== 'promoting' && (
-              canDeploy ? (
-                <div style={{ display: 'flex', gap: 'var(--space-2)', flexWrap: 'wrap' }}>
-                  {cur.mode === 'bluegreen' && cur.status === 'running' && (cur.serving === 'green'
-                    ? <button className="btn btn-outline" onClick={() => act('blue')} disabled={!!busy}>{busy === 'blue' ? 'Switching…' : 'Switch back to blue (instant)'}</button>
-                    : <button className="btn btn-outline" onClick={() => act('green')} disabled={!!busy}>{busy === 'green' ? 'Switching…' : 'Switch to green'}</button>)}
-                  <button className="btn btn-primary" onClick={() => setConfirm('promote')} disabled={!!busy}>{cur.status === 'promote_failed' ? 'Promote again' : cur.mode === 'bluegreen' ? 'Make green final now' : 'Promote now'}</button>
-                  {cur.status === 'running' && <button className="btn btn-danger" onClick={() => setConfirm('abort')} disabled={!!busy}>Abort</button>}
-                </div>
-              ) : <p className="text-xs text-muted" style={{ margin: 0 }}>Only people who can deploy this app can promote or abort.</p>
-            )}
+            {ACTIVE.includes(cur.status) && cur.status !== 'promoting' && (canDeploy ? (
+              <div className="flex flex-wrap gap-2">
+                {cur.mode === 'bluegreen' && cur.status === 'running' && (
+                  <Button variant="outline" onClick={() => act(cur.serving === 'green' ? 'blue' : 'green')} disabled={!!busy}>
+                    <ArrowLeftRight /> {busy === 'blue' || busy === 'green' ? 'Switching…' : cur.serving === 'green' ? 'Switch back to blue' : 'Switch to green'}
+                  </Button>
+                )}
+                <Button onClick={() => setConfirm('promote')} disabled={!!busy}>{cur.status === 'promote_failed' ? 'Promote again' : cur.mode === 'bluegreen' ? 'Make green final now' : 'Promote now'}</Button>
+                {cur.status === 'running' && <Button variant="destructive" onClick={() => setConfirm('abort')} disabled={!!busy}>Abort</Button>}
+              </div>
+            ) : <p className="text-xs text-muted-foreground">Only people who can deploy this app can promote or abort.</p>)}
 
             {cur.events && cur.events.length > 0 && (
-              <div>
-                <div className="form-label">What happened</div>
-                {cur.events.slice().reverse().map((e, i) => (
-                  <div key={i} className="text-xs" style={{ padding: '2px 0' }}>
-                    <span className="text-muted">{formatDate(e.at)}</span> · {e.message}
-                  </div>
-                ))}
+              <div className="grid gap-1.5">
+                <div className="text-sm font-medium">What happened</div>
+                <ol className="grid gap-1 border-l pl-4">
+                  {cur.events.slice().reverse().map((e, i) => (
+                    <li key={i} className="text-xs"><span className="text-muted-foreground">{formatDate(e.at)}</span> · {e.message}</li>
+                  ))}
+                </ol>
               </div>
             )}
-            <p className="text-xs text-muted" style={{ margin: 0 }}>{cur.note}</p>
-          </div>
+          </CardContent>
         </Card>
       )}
 
-      {history.length > 0 && (
-        <Card title="Earlier rollouts">
-          {history.map(h => (
-            <div key={h.id} style={{ display: 'flex', gap: 'var(--space-2)', alignItems: 'center', padding: 'var(--space-2) 0', borderTop: '1px solid var(--border)', flexWrap: 'wrap' }}>
-              {outcomeBadge(h.status)}
-              <span className="text-mono text-xs">{(h.deployment_id || '').replace(`deploy-${repoName}-`, '')}</span>
-              <span className="text-xs text-muted" style={{ flex: 1 }}>{h.abort_reason || `${(h.steps || []).join('% → ')}%`}</span>
-              <span className="text-xs text-muted">{h.finished_at ? formatDate(h.finished_at) : ''}</span>
-            </div>
-          ))}
+      {part !== 'strategy' && history.length > 0 && (
+        <Card>
+          <CardHeader><CardTitle>Earlier rollouts</CardTitle></CardHeader>
+          <CardContent>
+            <ul className="divide-y">
+              {history.map(h => (
+                <li key={h.id} className="flex flex-wrap items-center gap-3 py-2.5 first:pt-0 last:pb-0">
+                  <Outcome status={h.status} />
+                  <span className="font-mono text-xs">{(h.deployment_id || '').replace(`deploy-${repoName}-`, '')}</span>
+                  <span className="flex-1 truncate text-xs text-muted-foreground">{h.abort_reason || `${(h.steps || []).join('% → ')}%`}</span>
+                  <span className="text-xs text-muted-foreground">{h.finished_at ? formatDate(h.finished_at) : ''}</span>
+                </li>
+              ))}
+            </ul>
+          </CardContent>
         </Card>
       )}
 
-      <Modal open={!!confirm} onClose={() => setConfirm(null)} title={confirm === 'promote' ? 'Promote the new version?' : 'Abort this rollout?'}>
-        {confirm === 'promote' ? (
-          <p className="text-sm">All traffic moves to the new version, then the running container is replaced by it. There is no downtime. The remaining steps are skipped.</p>
-        ) : (
-          <>
-            <p className="text-sm">The new version is removed and the old version keeps serving everything. This deployment is marked as failed.</p>
-            <div className="form-group">
-              <label className="form-label">Reason (optional)</label>
-              <input className="form-input" maxLength={200} value={reason} onChange={e => setReason(e.target.value)} placeholder="For example: errors in the logs" />
+      <Dialog open={!!confirm} onOpenChange={o => { if (!o) setConfirm(null) }}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>{confirm === 'promote' ? 'Promote the new version?' : 'Abort this rollout?'}</DialogTitle>
+            <DialogDescription>
+              {confirm === 'promote'
+                ? 'All traffic moves to the new version, then the running container is replaced by it. No downtime; the remaining steps are skipped.'
+                : 'The new version is removed and the old version keeps serving everything. This deployment is marked as failed.'}
+            </DialogDescription>
+          </DialogHeader>
+          {confirm === 'abort' && (
+            <div className="grid gap-2">
+              <Label htmlFor="abort-reason">Reason (optional)</Label>
+              <Input id="abort-reason" maxLength={200} value={reason} onChange={e => setReason(e.target.value)} placeholder="Errors in the logs" />
             </div>
-          </>
-        )}
-        <div style={{ display: 'flex', gap: 'var(--space-2)', justifyContent: 'flex-end' }}>
-          <button className="btn btn-ghost" onClick={() => setConfirm(null)}>Cancel</button>
-          <button className={`btn ${confirm === 'abort' ? 'btn-danger' : 'btn-primary'}`} onClick={() => act(confirm)} disabled={!!busy}>
-            {busy ? 'Working…' : confirm === 'promote' ? 'Promote' : 'Abort rollout'}
-          </button>
-        </div>
-      </Modal>
+          )}
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setConfirm(null)}>Cancel</Button>
+            <Button variant={confirm === 'abort' ? 'destructive' : 'default'} onClick={() => act(confirm)} disabled={!!busy}>
+              {busy ? 'Working…' : confirm === 'promote' ? 'Promote' : 'Abort rollout'}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </>
   )
 }

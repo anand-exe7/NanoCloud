@@ -1,10 +1,16 @@
 // Live runtime logs of the running app: the last lines (GET /apps/:repo/logs), then a live stream
 // (GET /apps/:repo/logs/stream, Server-Sent Events). The server already redacts secrets from these lines.
 import { useState, useEffect, useRef } from 'react'
-import { Card, Badge, Terminal } from '../ui'
-import api from '../../lib/api'
+import { Pause, Play, Eraser, TriangleAlert } from 'lucide-react'
+import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
+import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
+import { Button } from '@/components/ui/button'
+import { StatusBadge, LogBox } from '@/components/shell/parts'
+import api from '@/lib/api'
 
 const MAX_LINES = 1000
+// Docker's own errors when it is not running: shown as one plain message instead of a wall of repeats.
+const NO_DOCKER = /docker\.sock|docker daemon|Cannot connect to the Docker|failed to connect to the docker API/i
 
 export default function LogsTab({ repoName }) {
   const [lines, setLines] = useState([])
@@ -13,6 +19,7 @@ export default function LogsTab({ repoName }) {
   const [error, setError] = useState('')
   const pausedRef = useRef(false)
   pausedRef.current = paused
+  const box = useRef(null)
 
   useEffect(() => {
     if (!repoName) return undefined
@@ -25,10 +32,8 @@ export default function LogsTab({ repoName }) {
       .catch(e => { if (!cancelled) setError(e.message) })
       .finally(() => {
         if (cancelled) return
-        const token = api.token || ''
-        // tail=0 avoids duplicating the lines already fetched by getRuntimeLogs above.
-        const url = `${process.env.NEXT_PUBLIC_API_URL || ''}/apps/${encodeURIComponent(repoName)}/logs/stream?tail=0&token=${encodeURIComponent(token)}`
-        es = new EventSource(url)
+        // tail=0 avoids duplicating the lines already fetched above.
+        es = new EventSource(`${process.env.NEXT_PUBLIC_API_URL || ''}/apps/${encodeURIComponent(repoName)}/logs/stream?tail=0&token=${encodeURIComponent(api.token || '')}`)
         es.onopen = () => setLive(true)
         es.onerror = () => setLive(false)
         es.onmessage = (ev) => {
@@ -36,28 +41,36 @@ export default function LogsTab({ repoName }) {
           try {
             const data = JSON.parse(ev.data)
             if (typeof data.line === 'string') setLines(prev => [...prev, data.line].slice(-MAX_LINES))
-          } catch {}
+          } catch { /* ignore keep-alives */ }
         }
       })
-
     return () => { cancelled = true; if (es) es.close() }
   }, [repoName])
 
+  useEffect(() => { if (!paused && box.current) box.current.scrollTop = box.current.scrollHeight }, [lines, paused])
+
   return (
-    <Card
-      title="Live app logs"
-      actions={
-        <div style={{ display: 'flex', gap: 'var(--space-2)', alignItems: 'center' }}>
-          <Badge variant={live && !paused ? 'success' : 'default'}>{paused ? 'Paused' : live ? 'Live' : 'Connecting'}</Badge>
-          <button className="btn btn-ghost btn-sm" onClick={() => setPaused(p => !p)}>{paused ? 'Resume' : 'Pause'}</button>
-          <button className="btn btn-ghost btn-sm" onClick={() => setLines([])}>Clear</button>
-        </div>
-      }
-    >
-      {error && <p className="text-sm text-muted">{error}</p>}
-      {lines.length === 0 && !error
-        ? <p className="text-muted">No output yet. Logs appear here when the app prints something.</p>
-        : <Terminal lines={lines} id={`runtime-${repoName}`} />}
+    <Card>
+      <CardHeader>
+        <CardTitle className="flex items-center gap-2">
+          App logs <StatusBadge status={paused ? 'pending' : live ? 'running' : 'starting'}>{paused ? 'paused' : live ? 'live' : 'connecting'}</StatusBadge>
+        </CardTitle>
+        <CardDescription>What the running app prints. Secrets are masked.</CardDescription>
+        <CardAction className="flex gap-2">
+          <Button variant="outline" size="sm" onClick={() => setPaused(p => !p)}>{paused ? <><Play /> Resume</> : <><Pause /> Pause</>}</Button>
+          <Button variant="ghost" size="sm" onClick={() => setLines([])}><Eraser /> Clear</Button>
+        </CardAction>
+      </CardHeader>
+      <CardContent>
+        {error && <p className="mb-2 text-sm text-muted-foreground">{error}</p>}
+        {lines.length > 0 && lines.every(l => NO_DOCKER.test(l)) ? (
+          <Alert className="border-warning/30 bg-warning-soft">
+            <TriangleAlert className="text-warning" />
+            <AlertTitle>Docker is not running on this server</AlertTitle>
+            <AlertDescription>The app runs in a Docker container, so there are no live logs until Docker is started and the app is deployed again.</AlertDescription>
+          </Alert>
+        ) : <LogBox ref={box} lines={lines} className="h-[28rem]" empty="No output yet. Lines appear here when the app prints something." />}
+      </CardContent>
     </Card>
   )
 }

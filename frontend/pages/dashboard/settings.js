@@ -1,115 +1,163 @@
+// Account settings: who you are and the GitHub connection. Data: GET /users/me, POST /auth/github/disconnect.
 import { useState, useEffect } from 'react'
 import { useRouter } from 'next/router'
-import Layout from '../../components/Layout'
-import { Card, PageHeader, LoadingState } from '../../components/ui'
-import api from '../../lib/api'
-import { useGuard } from '../../lib/AuthContext'
+import { toast } from 'sonner'
+import { CircleCheck, Copy, TerminalSquare, Mail, CalendarDays, AtSign } from 'lucide-react'
+import AppShell from '@/components/shell/AppShell'
+import { PageHeader, PageLoading, ErrorAlert, RoleBadge, Github } from '@/components/shell/parts'
+import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from '@/components/ui/card'
+import { Alert, AlertDescription } from '@/components/ui/alert'
+import { Button } from '@/components/ui/button'
+import {
+  AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription,
+  AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
+} from '@/components/ui/alert-dialog'
+import api from '@/lib/api'
+import { useGuard, useAuth } from '@/lib/AuthContext'
+import { formatDate } from '@/lib/utils'
+
+const GITHUB_ERRORS = {
+  not_authenticated: 'You must be signed in to connect GitHub.',
+  session_expired: 'Your session expired. Sign in again and retry.',
+  callback_failed: 'Connecting GitHub failed. Please try again.',
+  missing_code: 'GitHub did not return an authorization code.',
+}
+
+const ROLE_TEXT = {
+  owner: 'You can do everything: apps, members, keys, server logs and the security audit.',
+  admin: 'You can manage apps and members.',
+  developer: 'You can deploy and change the apps you have access to.',
+  viewer: 'You can look at the apps you have access to, but not change them or see secrets.',
+}
+
+function Field({ icon: Icon, label, children }) {
+  return (
+    <div className="flex items-center gap-3 py-3">
+      <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-secondary text-muted-foreground"><Icon className="size-4" /></span>
+      <span className="w-32 shrink-0 text-sm text-muted-foreground">{label}</span>
+      <span className="min-w-0 truncate text-sm">{children}</span>
+    </div>
+  )
+}
+
+function Command({ cmd }) {
+  const copy = async () => { try { await navigator.clipboard.writeText(cmd); toast.success('Copied') } catch { toast.message(cmd) } }
+  return (
+    <div className="flex items-center gap-2 rounded-lg bg-[#121210] py-1.5 pr-1.5 pl-3 font-mono text-xs text-[#E8E4DA]">
+      <span className="text-primary">$</span>
+      <span className="min-w-0 flex-1 truncate">{cmd}</span>
+      <Button variant="ghost" size="icon" className="size-7 text-[#8F8B80] hover:bg-white/10 hover:text-white" onClick={copy} aria-label={`Copy ${cmd}`}><Copy className="size-3.5" /></Button>
+    </div>
+  )
+}
 
 export default function SettingsPage() {
   useGuard()
+  const { role } = useAuth()
   const router = useRouter()
-  const [user, setUser] = useState(null)
-  const [apiKey, setApiKey] = useState('')
-  const [loading, setLoading] = useState(true)
-  const [disconnecting, setDisconnecting] = useState(false)
-
+  const [me, setMe] = useState(null)
+  const [confirm, setConfirm] = useState(false)
+  const [busy, setBusy] = useState(false)
   const { github, github_error } = router.query
 
-  useEffect(() => {
-    Promise.all([
-      api.getMe().catch(() => null),
-      api.getHealth().catch(() => ({}))
-    ]).then(([me, health]) => {
-      if (me) setUser(me)
-      setApiKey(health?.api_key || health?.SENTINEL_API_KEY || health?.master_key || '')
-      setLoading(false)
-    })
-  }, [])
+  useEffect(() => { api.getMe().then(setMe).catch(() => setMe({})) }, [])
 
-  const copyApiKey = () => {
-    if (apiKey) {
-      navigator.clipboard?.writeText(apiKey)
-      alert('API key copied to clipboard')
-    }
-  }
-
-  const handleDisconnect = async () => {
-    if (!confirm('Disconnect GitHub from Sentinel? This will not affect your GitHub account.')) return
-    setDisconnecting(true)
+  const disconnect = async () => {
+    setBusy(true)
     try {
       await api.disconnectGithub()
-      setUser(prev => prev ? { ...prev, github_id: null, github_username: null } : prev)
-    } catch (err) {
-      alert(err.message || 'Failed to disconnect')
-    }
-    setDisconnecting(false)
+      setMe(m => ({ ...m, github_id: null, github_username: null }))
+      toast.success('GitHub disconnected')
+    } catch (e) { toast.error(e.message || 'Could not disconnect') } finally { setBusy(false); setConfirm(false) }
   }
 
-  if (loading) return <Layout title="Settings"><LoadingState /></Layout>
+  if (!me) return <AppShell title="Settings"><PageLoading /></AppShell>
 
   return (
-    <Layout title="Settings">
-      <PageHeader title="Settings" description="Manage your account and preferences" />
+    <AppShell title="Settings">
+      <PageHeader title="Settings" description="Your account, GitHub and the command line." />
 
       {github === 'connected' && (
-        <Card title="">
-          <div className="login-success" style={{ display: 'block' }}>GitHub connected successfully!</div>
-        </Card>
+        <Alert className="mb-4 border-success/30 bg-success-soft text-success">
+          <CircleCheck /><AlertDescription className="text-success">GitHub is connected.</AlertDescription>
+        </Alert>
       )}
-      {github_error && (
-        <Card title="">
-          <div className="login-error" style={{ display: 'block' }}>
-            {github_error === 'not_authenticated' && 'You must be logged in to connect GitHub.'}
-            {github_error === 'session_expired' && 'Your session expired. Please log in again and retry.'}
-            {github_error === 'callback_failed' && 'Failed to connect GitHub. Please try again.'}
-            {github_error === 'missing_code' && 'GitHub did not return an authorization code.'}
-            {!['not_authenticated', 'session_expired', 'callback_failed', 'missing_code'].includes(github_error) && `GitHub error: ${github_error}`}
-          </div>
-        </Card>
-      )}
+      <ErrorAlert>{github_error ? (GITHUB_ERRORS[github_error] || `GitHub error: ${github_error}`) : ''}</ErrorAlert>
 
-      <Card title="Account">
-        {user && (
-          <div style={{ display: 'grid', gap: 'var(--space-3)' }}>
-            <div><label className="form-label">Username</label><div>{user.username}</div></div>
-            <div><label className="form-label">Email</label><div>{user.email}</div></div>
-            <div><label className="form-label">Role</label><div><span className={`badge badge-${user.role === 'admin' ? 'success' : 'info'}`}>{user.role}</span></div></div>
-          </div>
-        )}
-      </Card>
-
-      <Card title="GitHub">
-        {user?.github_username ? (
-          <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-3)', flexWrap: 'wrap' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-2)' }}>
-              <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><path d="M12 0c-6.626 0-12 5.373-12 12 0 5.302 3.438 9.8 8.207 11.387.599.111.793-.261.793-.577v-2.234c-3.338.726-4.033-1.416-4.033-1.416-.546-1.387-1.333-1.756-1.333-1.756-1.089-.745.083-.729.083-.729 1.205.084 1.839 1.237 1.839 1.237 1.07 1.834 2.807 1.304 3.492.997.107-.775.418-1.305.762-1.604-2.665-.305-5.467-1.334-5.467-5.931 0-1.311.469-2.381 1.236-3.221-.124-.303-.535-1.524.117-3.176 0 0 1.008-.322 3.301 1.23.957-.266 1.983-.399 3.003-.404 1.02.005 2.047.138 3.006.404 2.291-1.552 3.297-1.23 3.297-1.23.653 1.653.242 2.874.118 3.176.77.84 1.235 1.911 1.235 3.221 0 4.609-2.807 5.624-5.479 5.921.43.372.823 1.102.823 2.222v3.293c0 .319.192.694.801.576 4.765-1.589 8.199-6.086 8.199-11.386 0-6.627-5.373-12-12-12z"/></svg>
-              <span><strong>{user.github_username}</strong> <span className="badge badge-success">Connected</span></span>
+      <Card className="mb-6">
+        <CardContent className="flex flex-wrap items-center gap-4">
+          <span className="flex size-14 items-center justify-center rounded-full bg-primary font-display text-2xl font-bold text-primary-foreground uppercase">{String(me.username || '?').slice(0, 1)}</span>
+          <div className="min-w-0 flex-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="font-display text-xl font-semibold">{me.username || '—'}</span>
+              <RoleBadge role={role} />
             </div>
-            <button className="btn btn-danger btn-sm" onClick={handleDisconnect} disabled={disconnecting}>
-              {disconnecting ? 'Disconnecting...' : 'Disconnect'}
-            </button>
+            <p className="text-sm text-muted-foreground">{ROLE_TEXT[role] || 'Your role decides what you can see and change.'}</p>
           </div>
-        ) : (
-          <div>
-            <p className="text-sm text-muted" style={{ marginBottom: 'var(--space-3)' }}>
-              Connect your GitHub account to import repositories and trigger automatic deployments.
-            </p>
-            <a href={`${process.env.NEXT_PUBLIC_API_URL || ''}/auth/github`} className="btn btn-primary">
-              Connect GitHub
-            </a>
-          </div>
-        )}
+        </CardContent>
       </Card>
 
-      <Card title="API Key">
-        <p className="text-sm text-muted">Your personal API key for authenticating with the Sentinel API.</p>
-        <div style={{ display: 'flex', gap: 'var(--space-2)', marginTop: 'var(--space-2)' }}>
-          <code style={{ flex: 1, padding: 'var(--space-2) var(--space-3)', background: 'var(--bg-secondary)', border: '1px solid var(--border)', borderRadius: 'var(--radius)', fontSize: 'var(--text-sm)', userSelect: 'all' }}>
-            {apiKey ? `${apiKey.slice(0, 4)}${'•'.repeat(Math.min(apiKey.length - 8, 20))}${apiKey.slice(-4)}` : 'No API key'}
-          </code>
-          {apiKey && <button className="btn btn-outline" onClick={copyApiKey}>Copy</button>}
-        </div>
-      </Card>
-    </Layout>
+      <div className="grid gap-6 lg:grid-cols-2">
+        <Card className="gap-2">
+          <CardHeader><CardTitle>Account</CardTitle></CardHeader>
+          <CardContent className="divide-y">
+            <Field icon={AtSign} label="Username"><span className="font-medium">{me.username || '—'}</span></Field>
+            <Field icon={Mail} label="Email">{me.email || '—'}</Field>
+            {me.created_at && <Field icon={CalendarDays} label="Member since">{formatDate(me.created_at)}</Field>}
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardHeader>
+            <CardTitle className="flex items-center gap-2"><Github className="size-4" /> GitHub</CardTitle>
+            <CardDescription>Import repositories and deploy automatically when you push.</CardDescription>
+          </CardHeader>
+          <CardContent className="flex-1">
+            {me.github_username ? (
+              <div className="flex items-center gap-3 rounded-lg border bg-success-soft/60 px-4 py-3">
+                <Github className="size-5" />
+                <span className="flex-1 font-medium">{me.github_username}</span>
+                <span className="inline-flex items-center gap-1.5 text-sm text-success"><CircleCheck className="size-4" /> Connected</span>
+              </div>
+            ) : (
+              <div className="rounded-lg border border-dashed px-4 py-3 text-sm text-muted-foreground">
+                Not connected yet. Connect it to pick repositories from a list instead of pasting links.
+              </div>
+            )}
+          </CardContent>
+          <CardFooter className="border-t">
+            {me.github_username
+              ? <Button variant="outline" onClick={() => setConfirm(true)}>Disconnect</Button>
+              : <Button asChild><a href={`${process.env.NEXT_PUBLIC_API_URL || ''}/auth/github`}><Github /> Connect GitHub</a></Button>}
+          </CardFooter>
+        </Card>
+
+        <Card className="lg:col-span-2">
+          <CardHeader>
+            <CardTitle className="flex items-center gap-2"><TerminalSquare className="size-4" /> Use the command line</CardTitle>
+            <CardDescription>The sentinel-cloud CLI does the same things as this dashboard from your terminal. Sign in once with your username and password.</CardDescription>
+          </CardHeader>
+          <CardContent className="grid gap-2 md:grid-cols-2">
+            <Command cmd={`npx sentinel-cloud login ${typeof window !== 'undefined' ? (process.env.NEXT_PUBLIC_API_URL || window.location.origin) : ''}`} />
+            <Command cmd="sentinel apps" />
+            <Command cmd="sentinel deploy <app> --branch main" />
+            <Command cmd="sentinel logs <app> -f" />
+          </CardContent>
+        </Card>
+      </div>
+
+      <AlertDialog open={confirm} onOpenChange={setConfirm}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Disconnect GitHub?</AlertDialogTitle>
+            <AlertDialogDescription>Sentinel stops reading your repositories. Your GitHub account itself is not changed.</AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction onClick={disconnect} disabled={busy}>Disconnect</AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    </AppShell>
   )
 }

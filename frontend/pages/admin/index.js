@@ -1,29 +1,35 @@
-// Admin dashboard (owner): members, keys, activity trail, node logs, security audit and public tunnels at a glance.
+// Admin overview (owner): members, keys, activity, server logs, security audit and public tunnels at a glance.
 // Data: GET /overview/admin, GET /health.
 import { useState, useEffect } from 'react'
 import Link from 'next/link'
-import Layout from '../../components/Layout'
-import { PageHeader, Badge, StatusBadge, NoAccess, LoadingState } from '../../components/ui'
-import api from '../../lib/api'
-import { useGuard, useAuth } from '../../lib/AuthContext'
-import { formatDate } from '../../lib/utils'
+import { ArrowRight } from 'lucide-react'
+import AdminLayout from '@/components/shell/AppShell'
+import { PageHeader, PageLoading, NoAccess, ErrorAlert } from '@/components/shell/parts'
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
+import { Badge } from '@/components/ui/badge'
+import { cn } from '@/lib/cn'
+import api from '@/lib/api'
+import { useGuard, useAuth } from '@/lib/AuthContext'
+import { formatDate } from '@/lib/utils'
 
-const scoreColor = (s) => (s >= 80 ? 'var(--green)' : s >= 60 ? 'var(--yellow)' : 'var(--red)')
-
-function Tile({ href, title, value, color, lines, alert }) {
+function Stat({ href, title, value, note, bad }) {
   return (
-    <Link href={href} className="card" style={{ display: 'block', textDecoration: 'none', color: 'inherit', borderColor: alert ? 'var(--red)' : undefined }}>
-      <div className="card-body" style={{ display: 'grid', gap: 6 }}>
-        <div className="metric-label">{title}</div>
-        <div className="metric-value" style={color ? { color } : undefined}>{value}</div>
-        {lines.filter(Boolean).map((l, i) => <div key={i} className="text-xs text-muted">{l}</div>)}
-        <div className="text-xs" style={{ color: 'var(--accent)', marginTop: 4 }}>Open →</div>
-      </div>
+    <Link href={href} className="group">
+      <Card className="h-full gap-2 transition-colors group-hover:bg-muted/50">
+        <CardHeader>
+          <CardDescription className="flex items-center justify-between">
+            {title}
+            <ArrowRight className="size-4 opacity-0 transition-opacity group-hover:opacity-100" />
+          </CardDescription>
+          <CardTitle className={cn('text-3xl font-semibold tabular-nums', bad && 'text-destructive')}>{value}</CardTitle>
+        </CardHeader>
+        <CardContent className="text-sm text-muted-foreground">{note}</CardContent>
+      </Card>
     </Link>
   )
 }
 
-export default function AdminDashboardPage() {
+export default function AdminOverviewPage() {
   const { user, loading: authLoading } = useGuard()
   const { can, access } = useAuth()
   const allowed = can('trail.view')
@@ -38,33 +44,57 @@ export default function AdminDashboardPage() {
       .catch(e => setError(e.message))
   }, [allowed])
 
-  if (authLoading || (user && !access)) return <Layout title="Admin" admin><LoadingState /></Layout>
-  if (!allowed) return <Layout title="Admin" admin><NoAccess title="Only owners can open the admin console" /></Layout>
-  if (!data) return <Layout title="Admin" admin>{error ? <p className="text-sm" style={{ color: 'var(--red)' }}>{error}</p> : <LoadingState />}</Layout>
+  if (authLoading || (user && !access)) return <AdminLayout title="Overview"><PageLoading /></AdminLayout>
+  if (!allowed) return <AdminLayout title="Overview"><NoAccess title="Only owners can open the admin console" /></AdminLayout>
+  if (!data) return <AdminLayout title="Overview">{error ? <ErrorAlert>{error}</ErrorAlert> : <PageLoading />}</AdminLayout>
 
   const m = data.members; const k = data.keys; const s = data.security_scan
-  return (
-    <Layout title="Admin Console" admin>
-      <PageHeader title="Admin console" description={`${data.org ? data.org.name : 'Your organization'} · ${data.apps} app${data.apps === 1 ? '' : 's'} on this server`}
-        actions={<span style={{ display: 'inline-flex', gap: 8, alignItems: 'center' }}><span className="text-xs text-muted">Server</span><StatusBadge status={health.status || 'unknown'} /></span>} />
+  const serverOk = (health.status || '').toLowerCase() === 'ok' || (health.status || '').toLowerCase() === 'healthy'
+  const tunnels = data.tunnels.public_apps
 
-      <div style={{ display: 'grid', gap: 'var(--space-3)', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))' }}>
-        <Tile href="/admin/audit-scan" title="Security score" value={s ? s.score : '—'} color={s ? scoreColor(s.score) : undefined} alert={s && s.score < 60}
-          lines={s ? [`${s.fail} failed · ${s.warn} warnings`, `Scanned ${formatDate(s.at)}`, ...s.top.map(x => `✕ ${x.title}${x.app ? ` (${x.app})` : ''}`)] : ['No scan yet: run one']} />
-        <Tile href="/admin/members" title="Members" value={m.total}
-          lines={[`${m.by_role.owner || 0} owner · ${m.by_role.developer || 0} developer · ${m.by_role.viewer || 0} viewer`, m.invites_pending ? `${m.invites_pending} invite link(s) waiting` : null]} />
-        <Tile href="/admin/keys" title="Master key" value={k ? `v${k.active_version}` : '—'} alert={k && k.rotation_due} color={k && k.rotation_due ? 'var(--red)' : undefined}
-          lines={k ? [`${k.age_days} days old${k.rotation_due ? ' · rotation due' : ''}`, `${k.secrets} secrets protected`] : ['Keyring not readable']} />
-        <Tile href="/admin/trail" title="Activity (24h)" value={data.trail.total_24h} alert={data.trail.denied_24h > 0}
-          lines={[data.trail.denied_24h ? `${data.trail.denied_24h} refused attempt(s)` : 'No refused attempts', data.trail.chain ? 'Tamper check on' : 'Tamper check off (AUDIT_CHAIN=1)']} />
-        <Tile href="/admin/nodelogs" title="Server errors (24h)" value={data.node_logs ? data.node_logs.errors_24h : '—'} color={data.node_logs && data.node_logs.errors_24h ? 'var(--red)' : undefined}
-          lines={[data.node_logs && data.node_logs.last_run ? `Collected ${formatDate(data.node_logs.last_run)}` : 'Collector not run yet']} />
-        <Tile href="/dashboard/apps" title="Public tunnels" value={data.tunnels.public_apps.length}
-          lines={data.tunnels.public_apps.length ? data.tunnels.public_apps.map(a => `↗ ${a}`) : ['No app is public through a tunnel']} />
+  return (
+    <AdminLayout title="Overview">
+      <PageHeader
+        title={data.org ? data.org.name : 'Overview'}
+        description={`${data.apps} app${data.apps === 1 ? '' : 's'} on this server`}
+        actions={<Badge variant={serverOk ? 'secondary' : 'destructive'}>Server {health.status || 'unknown'}</Badge>}
+      />
+
+      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+        <Stat href="/admin/audit-scan" title="Security score" value={s ? s.score : '—'} bad={s && s.score < 60}
+          note={s ? `${s.fail} failed, ${s.warn} warnings · ${formatDate(s.at)}` : 'No scan yet'} />
+        <Stat href="/admin/members" title="Members" value={m.total}
+          note={`${m.by_role.owner || 0} owner · ${m.by_role.developer || 0} developer · ${m.by_role.viewer || 0} viewer${m.invites_pending ? ` · ${m.invites_pending} invite${m.invites_pending === 1 ? '' : 's'} waiting` : ''}`} />
+        <Stat href="/admin/trail" title="Activity, last 24h" value={data.trail.total_24h} bad={data.trail.denied_24h > 0}
+          note={data.trail.denied_24h ? `${data.trail.denied_24h} refused request${data.trail.denied_24h === 1 ? '' : 's'}` : 'No refused requests'} />
+        <Stat href="/admin/nodelogs" title="Server errors, last 24h" value={data.node_logs ? data.node_logs.errors_24h : '—'} bad={data.node_logs && data.node_logs.errors_24h > 0}
+          note={data.node_logs && data.node_logs.last_run ? `Collected ${formatDate(data.node_logs.last_run)}` : 'Collector has not run yet'} />
+        <Stat href="/admin/keys" title="Master key" value={k ? `v${k.active_version}` : '—'} bad={k && k.rotation_due}
+          note={k ? `${k.age_days} days old${k.rotation_due ? ', rotation due' : ''} · ${k.secrets} secrets` : 'Keyring not readable'} />
+        <Stat href="/dashboard/apps" title="Public apps" value={tunnels.length}
+          note={tunnels.length ? tunnels.join(', ') : 'No app is public through a tunnel'} />
       </div>
-      {s && s.fail > 0 && (
-        <p className="text-sm" style={{ marginTop: 'var(--space-4)' }}><Badge variant="error">{s.fail} to fix</Badge> <Link href="/admin/audit-scan">See what to fix in the security audit →</Link></p>
+
+      {s && s.top && s.top.length > 0 && (
+        <Card className="mt-6">
+          <CardHeader>
+            <CardTitle>Needs fixing</CardTitle>
+            <CardDescription>From the last security audit</CardDescription>
+          </CardHeader>
+          <CardContent>
+            <ul className="divide-y text-sm">
+              {s.top.map((x, i) => (
+                <li key={i} className="flex items-center justify-between gap-4 py-2">
+                  <span>{x.title}{x.app && <span className="text-muted-foreground"> · {x.app}</span>}</span>
+                </li>
+              ))}
+            </ul>
+            <Link href="/admin/audit-scan" className="mt-3 inline-flex items-center gap-1 text-sm font-medium hover:underline">
+              Open security audit <ArrowRight className="size-4" />
+            </Link>
+          </CardContent>
+        </Card>
       )}
-    </Layout>
+    </AdminLayout>
   )
 }

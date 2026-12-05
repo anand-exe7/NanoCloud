@@ -1,29 +1,42 @@
 // Members, roles and invite links (owner only). Data: /members, /invites, /orgs/me.
 import { useState, useEffect, useCallback } from 'react'
-import Layout from '../../components/Layout'
-import { Card, PageHeader, Badge, RoleBadge, NoAccess, LoadingState, Modal } from '../../components/ui'
-import api from '../../lib/api'
-import { useAuth, useGuard } from '../../lib/AuthContext'
-import { formatDate } from '../../lib/utils'
+import { toast } from 'sonner'
+import { Copy, Plus } from 'lucide-react'
+import AdminLayout from '@/components/shell/AppShell'
+import { PageHeader, PageLoading, NoAccess, ErrorAlert, RoleBadge } from '@/components/shell/parts'
+import { Card, CardContent, CardDescription, CardHeader, CardTitle, CardFooter } from '@/components/ui/card'
+import { Button } from '@/components/ui/button'
+import { Badge } from '@/components/ui/badge'
+import { Input } from '@/components/ui/input'
+import { Label } from '@/components/ui/label'
+import { Checkbox } from '@/components/ui/checkbox'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import {
+  AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription,
+  AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
+} from '@/components/ui/alert-dialog'
+import api from '@/lib/api'
+import { useAuth, useGuard } from '@/lib/AuthContext'
+import { formatDate } from '@/lib/utils'
 
 const ROLE_HELP = {
   owner: 'Everything, on every app. Manages people, roles and keys.',
-  developer: 'Deploys, rolls back and edits settings and variables on the apps they create or are given.',
+  developer: 'Deploys, rolls back and edits settings on the apps they create or are given.',
   viewer: 'Read-only on the apps they are given. Never sees variable values.',
 }
-const STATUS_VARIANT = { pending: 'info', used: 'success', expired: 'secondary', revoked: 'secondary' }
 
-function InviteDialog({ open, onClose, apps, onCreated }) {
+function InviteDialog({ open, onOpenChange, apps, onCreated }) {
   const [role, setRole] = useState('developer')
   const [chosen, setChosen] = useState([])
   const [note, setNote] = useState('')
-  const [hours, setHours] = useState(72)
+  const [hours, setHours] = useState('72')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [link, setLink] = useState('')
-  const [copied, setCopied] = useState(false)
 
-  useEffect(() => { if (open) { setRole('developer'); setChosen([]); setNote(''); setHours(72); setError(''); setLink(''); setCopied(false) } }, [open])
+  useEffect(() => { if (open) { setRole('developer'); setChosen([]); setNote(''); setHours('72'); setError(''); setLink('') } }, [open])
 
   const toggle = (name) => setChosen(c => c.includes(name) ? c.filter(x => x !== name) : [...c, name])
 
@@ -37,63 +50,86 @@ function InviteDialog({ open, onClose, apps, onCreated }) {
   }
 
   const copy = async () => {
-    try { await navigator.clipboard.writeText(link); setCopied(true) } catch { setCopied(false) }
+    try { await navigator.clipboard.writeText(link); toast.success('Link copied') } catch { toast.error('Could not copy. Select the link and copy it.') }
   }
 
   return (
-    <Modal open={open} onClose={onClose} title={link ? 'Invite link ready' : 'Invite someone'}>
-      {link ? (
-        <div style={{ display: 'grid', gap: 'var(--space-3)' }}>
-          <p className="text-sm">Send this link to the person. <strong>It is shown only once</strong> and works for one sign-up.</p>
-          <input className="form-input text-mono" readOnly value={link} onFocus={e => e.target.select()} />
-          <div style={{ display: 'flex', gap: 'var(--space-2)', justifyContent: 'flex-end' }}>
-            <button className="btn btn-outline" onClick={copy}>{copied ? 'Copied' : 'Copy link'}</button>
-            <button className="btn btn-primary" onClick={onClose}>Done</button>
-          </div>
-        </div>
-      ) : (
-        <div style={{ display: 'grid', gap: 'var(--space-3)' }}>
-          <div className="form-group">
-            <label className="form-label">Role</label>
-            <select className="form-input" value={role} onChange={e => setRole(e.target.value)}>
-              <option value="developer">Developer</option>
-              <option value="viewer">Viewer</option>
-              <option value="owner">Owner</option>
-            </select>
-            <p className="text-xs text-muted">{ROLE_HELP[role]}</p>
-          </div>
-          {role !== 'owner' && (
-            <div className="form-group">
-              <label className="form-label">Apps they can reach from day one</label>
-              {apps.length === 0 ? <p className="text-xs text-muted">No apps yet. You can give access later.</p> : apps.map(a => (
-                <label key={a} style={{ display: 'flex', gap: 'var(--space-2)', alignItems: 'center', padding: '2px 0' }}>
-                  <input type="checkbox" checked={chosen.includes(a)} onChange={() => toggle(a)} />
-                  <span className="text-sm">{a}</span>
-                </label>
-              ))}
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent>
+        {link ? (
+          <>
+            <DialogHeader>
+              <DialogTitle>Invite link ready</DialogTitle>
+              <DialogDescription>Send this link to the person. It is shown only once and works for one sign-up.</DialogDescription>
+            </DialogHeader>
+            <div className="flex gap-2">
+              <Input readOnly value={link} className="font-mono text-xs" onFocus={e => e.target.select()} />
+              <Button variant="outline" size="icon" onClick={copy} aria-label="Copy link"><Copy /></Button>
             </div>
-          )}
-          <div className="form-group">
-            <label className="form-label">Note (only you see it)</label>
-            <input className="form-input" maxLength={120} value={note} onChange={e => setNote(e.target.value)} placeholder="For example: new frontend developer" />
-          </div>
-          <div className="form-group">
-            <label className="form-label">Link works for</label>
-            <select className="form-input" value={hours} onChange={e => setHours(e.target.value)}>
-              <option value={24}>1 day</option>
-              <option value={72}>3 days</option>
-              <option value={168}>7 days</option>
-              <option value={720}>30 days</option>
-            </select>
-          </div>
-          {error && <p className="text-sm" style={{ color: 'var(--danger, #c0392b)' }}>{error}</p>}
-          <div style={{ display: 'flex', gap: 'var(--space-2)', justifyContent: 'flex-end' }}>
-            <button className="btn btn-ghost" onClick={onClose}>Cancel</button>
-            <button className="btn btn-primary" onClick={create} disabled={busy}>{busy ? 'Creating…' : 'Create invite link'}</button>
-          </div>
-        </div>
-      )}
-    </Modal>
+            <DialogFooter><Button onClick={() => onOpenChange(false)}>Done</Button></DialogFooter>
+          </>
+        ) : (
+          <>
+            <DialogHeader>
+              <DialogTitle>Invite someone</DialogTitle>
+              <DialogDescription>Creates a one-time sign-up link. There is no email: you send it yourself.</DialogDescription>
+            </DialogHeader>
+            <div className="grid gap-4">
+              <div className="grid gap-2">
+                <Label>Role</Label>
+                <Select value={role} onValueChange={setRole}>
+                  <SelectTrigger className="w-full"><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="developer">Developer</SelectItem>
+                    <SelectItem value="viewer">Viewer</SelectItem>
+                    <SelectItem value="owner">Owner</SelectItem>
+                  </SelectContent>
+                </Select>
+                <p className="text-xs text-muted-foreground">{ROLE_HELP[role]}</p>
+              </div>
+              {role !== 'owner' && (
+                <div className="grid gap-2">
+                  <Label>Apps they can reach</Label>
+                  {apps.length === 0 ? (
+                    <p className="text-xs text-muted-foreground">No apps yet. You can give access later.</p>
+                  ) : (
+                    <div className="grid max-h-40 gap-2 overflow-auto rounded-md border p-3">
+                      {apps.map(a => (
+                        <label key={a} className="flex items-center gap-2 text-sm">
+                          <Checkbox checked={chosen.includes(a)} onCheckedChange={() => toggle(a)} />
+                          {a}
+                        </label>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+              <div className="grid gap-2">
+                <Label htmlFor="invite-note">Note (only you see it)</Label>
+                <Input id="invite-note" maxLength={120} value={note} onChange={e => setNote(e.target.value)} placeholder="New frontend developer" />
+              </div>
+              <div className="grid gap-2">
+                <Label>Link expires after</Label>
+                <Select value={hours} onValueChange={setHours}>
+                  <SelectTrigger className="w-full"><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="24">1 day</SelectItem>
+                    <SelectItem value="72">3 days</SelectItem>
+                    <SelectItem value="168">7 days</SelectItem>
+                    <SelectItem value="720">30 days</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+              {error && <p className="text-sm text-destructive">{error}</p>}
+            </div>
+            <DialogFooter>
+              <Button variant="outline" onClick={() => onOpenChange(false)}>Cancel</Button>
+              <Button onClick={create} disabled={busy}>{busy ? 'Creating…' : 'Create link'}</Button>
+            </DialogFooter>
+          </>
+        )}
+      </DialogContent>
+    </Dialog>
   )
 }
 
@@ -104,8 +140,8 @@ export default function AdminMembersPage() {
   const [invites, setInvites] = useState([])
   const [apps, setApps] = useState([])
   const [error, setError] = useState('')
-  const [notice, setNotice] = useState('')
   const [dialog, setDialog] = useState(false)
+  const [removing, setRemoving] = useState(null)
   const [orgName, setOrgName] = useState('')
 
   const allowed = can('members.manage')
@@ -125,106 +161,141 @@ export default function AdminMembersPage() {
   useEffect(() => { if (org) setOrgName(org.name) }, [org])
 
   const changeRole = async (m, role) => {
-    setError(''); setNotice('')
-    try { await api.updateMemberRole(m.id, role); setNotice(`${m.username} is now ${role}.`); load(); refreshAccess() }
-    catch (e) { setError(e.message); load() }
+    try { await api.updateMemberRole(m.id, role); toast.success(`${m.username} is now ${role}`); load(); refreshAccess() }
+    catch (e) { toast.error(e.message); load() }
   }
-  const remove = async (m) => {
-    if (!confirm(`Remove ${m.username}?\n\nThey are signed out at once. Apps they created stay and move to you.`)) return
-    setError(''); setNotice('')
-    try { await api.removeMember(m.id); setNotice(`${m.username} was removed.`); load() } catch (e) { setError(e.message) }
+  const remove = async () => {
+    const m = removing
+    setRemoving(null)
+    try { await api.removeMember(m.id); toast.success(`${m.username} was removed`); load() } catch (e) { toast.error(e.message) }
   }
   const revoke = async (i) => {
-    try { await api.revokeInvite(i.id); load() } catch (e) { setError(e.message) }
+    try { await api.revokeInvite(i.id); toast.success('Invite revoked'); load() } catch (e) { toast.error(e.message) }
   }
   const rename = async () => {
-    setError(''); setNotice('')
-    try { await api.renameOrg(orgName.trim()); setNotice('Organization renamed.'); refreshAccess() } catch (e) { setError(e.message) }
+    try { await api.renameOrg(orgName.trim()); toast.success('Organization renamed'); refreshAccess() } catch (e) { toast.error(e.message) }
   }
 
-  if (authLoading || (user && !org && !members)) return <Layout title="Members" admin><LoadingState /></Layout>
-  if (!allowed) {
-    return <Layout title="Members" admin><NoAccess title="Only owners can manage members" /></Layout>
-  }
-  if (members === null) return <Layout title="Members" admin><LoadingState /></Layout>
+  if (authLoading || (user && !org && !members)) return <AdminLayout title="Members"><PageLoading /></AdminLayout>
+  if (!allowed) return <AdminLayout title="Members"><NoAccess title="Only owners can manage members" /></AdminLayout>
+  if (members === null) return <AdminLayout title="Members"><PageLoading /></AdminLayout>
 
-  const pending = invites.filter(i => i.status === 'pending')
   const owners = members.filter(m => m.role === 'owner').length
+  const pending = invites.filter(i => i.status === 'pending')
 
   return (
-    <Layout title="Members" admin>
+    <AdminLayout title="Members">
       <PageHeader
         title="Members"
-        description={`${org ? org.name : 'Your organization'}: who is in, what they can do, and which apps they can reach`}
-        actions={<button className="btn btn-primary" onClick={() => setDialog(true)}>Invite someone</button>}
+        description="Who is in your organization and what they can do. Role changes apply at once. To choose which apps someone can reach, use the app's Access tab."
+        actions={<Button onClick={() => setDialog(true)}><Plus /> Invite</Button>}
       />
-      {error && <p className="text-sm" style={{ color: 'var(--danger, #c0392b)' }}>{error}</p>}
-      {notice && <p className="text-sm text-muted">{notice}</p>}
+      <ErrorAlert>{error}</ErrorAlert>
 
-      <Card title={`People (${members.length})`}>
-        {members.map(m => {
-          const reach = new Set([...(m.apps?.owned || []), ...(m.apps?.granted || [])])
-          const isMe = user && (m.id === user.id || m.username === user.username)
-          return (
-            <div key={m.id} className="app-card" style={{ cursor: 'default', marginBottom: 'var(--space-2)', alignItems: 'center' }}>
-              <div className="app-card-info" style={{ flex: 1 }}>
-                <div style={{ display: 'flex', gap: 'var(--space-2)', alignItems: 'center', flexWrap: 'wrap' }}>
-                  <strong>{m.username}</strong>
-                  {isMe && <Badge variant="default">you</Badge>}
-                  <RoleBadge role={m.role} />
-                </div>
-                <div className="text-xs text-muted">
-                  {m.email} · {m.role === 'owner' ? 'all apps' : `${reach.size} app${reach.size === 1 ? '' : 's'}`}
-                  {m.created_at ? ` · joined ${formatDate(m.created_at)}` : ''}
-                </div>
-              </div>
-              <div style={{ display: 'flex', gap: 'var(--space-2)', alignItems: 'center' }}>
-                <select className="form-input" style={{ width: 'auto' }} value={m.role} onChange={e => changeRole(m, e.target.value)}
-                  aria-label={`Role of ${m.username}`} disabled={m.role === 'owner' && owners <= 1}
-                  title={m.role === 'owner' && owners <= 1 ? 'There must always be one owner' : ''}>
-                  <option value="owner">Owner</option>
-                  <option value="developer">Developer</option>
-                  <option value="viewer">Viewer</option>
-                </select>
-                <button className="btn btn-ghost btn-sm" onClick={() => remove(m)} disabled={isMe || (m.role === 'owner' && owners <= 1)}>Remove</button>
-              </div>
-            </div>
-          )
-        })}
-        <p className="text-xs text-muted">
-          Role changes apply at once, even for people who are signed in. To choose which apps someone can reach, open the app and use its <strong>Access</strong> tab.
-        </p>
+      <Card className="py-0">
+        <Table>
+          <TableHeader>
+            <TableRow>
+              <TableHead className="pl-6">Name</TableHead>
+              <TableHead>Apps</TableHead>
+              <TableHead>Joined</TableHead>
+              <TableHead>Role</TableHead>
+              <TableHead className="pr-6 text-right"><span className="sr-only">Actions</span></TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {members.map(m => {
+              const reach = new Set([...(m.apps?.owned || []), ...(m.apps?.granted || [])])
+              const isMe = user && (m.id === user.id || m.username === user.username)
+              const lastOwner = m.role === 'owner' && owners <= 1
+              return (
+                <TableRow key={m.id}>
+                  <TableCell className="pl-6">
+                    <div className="flex items-center gap-2 font-medium">{m.username}{isMe && <Badge variant="outline">you</Badge>}</div>
+                    <div className="text-xs text-muted-foreground">{m.email}</div>
+                  </TableCell>
+                  <TableCell className="text-muted-foreground">{m.role === 'owner' ? 'All' : reach.size}</TableCell>
+                  <TableCell className="text-muted-foreground">{m.created_at ? formatDate(m.created_at) : '—'}</TableCell>
+                  <TableCell>
+                    <Select value={m.role} onValueChange={v => changeRole(m, v)} disabled={lastOwner}>
+                      <SelectTrigger size="sm" className="w-32" aria-label={`Role of ${m.username}`} title={lastOwner ? 'There must always be one owner' : undefined}>
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="owner">Owner</SelectItem>
+                        <SelectItem value="developer">Developer</SelectItem>
+                        <SelectItem value="viewer">Viewer</SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </TableCell>
+                  <TableCell className="pr-6 text-right">
+                    <Button variant="ghost" size="sm" onClick={() => setRemoving(m)} disabled={isMe || lastOwner}>Remove</Button>
+                  </TableCell>
+                </TableRow>
+              )
+            })}
+          </TableBody>
+        </Table>
       </Card>
 
-      <Card title={`Invite links${pending.length ? ` (${pending.length} waiting)` : ''}`}>
-        {invites.length === 0 ? <p className="text-muted">No invites yet. Use “Invite someone” to add a teammate.</p> : invites.map(i => (
-          <div key={i.id} style={{ display: 'flex', gap: 'var(--space-2)', alignItems: 'center', padding: 'var(--space-2) 0', borderTop: '1px solid var(--border)' }}>
-            <div style={{ flex: 1 }}>
-              <div style={{ display: 'flex', gap: 'var(--space-2)', alignItems: 'center', flexWrap: 'wrap' }}>
-                <RoleBadge role={i.role} />
-                <Badge variant={STATUS_VARIANT[i.status] || 'default'}>{i.status}</Badge>
-                {i.note && <span className="text-sm">{i.note}</span>}
-              </div>
-              <div className="text-xs text-muted">
-                {i.status === 'used' ? `used by ${i.used_by}` : `expires ${formatDate(i.expires_at)}`}
-                {i.apps && i.apps.length ? ` · apps: ${i.apps.join(', ')}` : ''}
-                {i.created_by ? ` · created by ${i.created_by}` : ''}
-              </div>
-            </div>
-            {i.status === 'pending' && <button className="btn btn-ghost btn-sm" onClick={() => revoke(i)}>Revoke</button>}
-          </div>
-        ))}
-        <p className="text-xs text-muted">There is no email: copy the link and send it yourself. A link works once and the full link is never shown again.</p>
+      <Card className="mt-6">
+        <CardHeader>
+          <CardTitle>Invite links</CardTitle>
+          <CardDescription>{pending.length ? `${pending.length} waiting to be used` : 'Each link works once. The full link is never shown again after it is created.'}</CardDescription>
+        </CardHeader>
+        <CardContent>
+          {invites.length === 0 ? (
+            <p className="text-sm text-muted-foreground">No invites yet.</p>
+          ) : (
+            <ul className="divide-y">
+              {invites.map(i => (
+                <li key={i.id} className="flex items-center justify-between gap-4 py-3 first:pt-0 last:pb-0">
+                  <div className="space-y-1">
+                    <div className="flex flex-wrap items-center gap-2 text-sm">
+                      <RoleBadge role={i.role} />
+                      <Badge variant={i.status === 'pending' ? 'outline' : 'secondary'}>{i.status}</Badge>
+                      {i.note && <span>{i.note}</span>}
+                    </div>
+                    <div className="text-xs text-muted-foreground">
+                      {i.status === 'used' ? `Used by ${i.used_by}` : `Expires ${formatDate(i.expires_at)}`}
+                      {i.apps && i.apps.length ? ` · ${i.apps.join(', ')}` : ''}
+                      {i.created_by ? ` · by ${i.created_by}` : ''}
+                    </div>
+                  </div>
+                  {i.status === 'pending' && <Button variant="ghost" size="sm" onClick={() => revoke(i)}>Revoke</Button>}
+                </li>
+              ))}
+            </ul>
+          )}
+        </CardContent>
       </Card>
 
-      <Card title="Organization">
-        <div style={{ display: 'flex', gap: 'var(--space-2)', alignItems: 'center', flexWrap: 'wrap' }}>
-          <input className="form-input" style={{ maxWidth: 320 }} maxLength={80} value={orgName} onChange={e => setOrgName(e.target.value)} aria-label="Organization name" />
-          <button className="btn btn-outline" onClick={rename} disabled={!orgName.trim() || (org && orgName.trim() === org.name)}>Rename</button>
-        </div>
+      <Card className="mt-6">
+        <CardHeader>
+          <CardTitle>Organization name</CardTitle>
+        </CardHeader>
+        <CardContent>
+          <Input className="max-w-sm" maxLength={80} value={orgName} onChange={e => setOrgName(e.target.value)} aria-label="Organization name" />
+        </CardContent>
+        <CardFooter>
+          <Button variant="outline" onClick={rename} disabled={!orgName.trim() || (org && orgName.trim() === org.name)}>Save</Button>
+        </CardFooter>
       </Card>
 
-      <InviteDialog open={dialog} onClose={() => setDialog(false)} apps={apps} onCreated={load} />
-    </Layout>
+      <InviteDialog open={dialog} onOpenChange={setDialog} apps={apps} onCreated={load} />
+
+      <AlertDialog open={!!removing} onOpenChange={o => { if (!o) setRemoving(null) }}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Remove {removing?.username}?</AlertDialogTitle>
+            <AlertDialogDescription>They are signed out at once. Apps they created stay and move to you.</AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction onClick={remove}>Remove</AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    </AdminLayout>
   )
 }
