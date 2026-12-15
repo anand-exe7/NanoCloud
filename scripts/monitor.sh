@@ -17,11 +17,11 @@ CONTAINER_PORT_FILE="$REPO_DIR/container_port.txt"
 
 ACTIVE_CONTAINER_FILE="$REPO_DIR/active_container.txt"
 FAILURE_COUNT_FILE="$MONITOR_DIR/failure_count.txt"
-ROLLBACK_LOG="$MONITOR_DIR/rollback_log.txt"      # epoch seconds of each rollback the monitor made
-CRASH_LOG="$MONITOR_DIR/crash_log.txt"            # epoch seconds of each crash seen in Docker events
+ROLLBACK_LOG="$MONITOR_DIR/rollback_log.txt"
+CRASH_LOG="$MONITOR_DIR/crash_log.txt"
 POLL_SECONDS="${MONITOR_POLL_SECONDS:-30}"
-LOOP_CRASHES=3; LOOP_WINDOW=300                   # 3 crashes within 5 minutes = a crash loop (a count since the container was created is NOT a loop)
-MAX_ROLLBACKS=3; ROLLBACK_WINDOW=1800             # at most 3 automatic rollbacks per 30 minutes, then wait: never stop for good
+LOOP_CRASHES=3; LOOP_WINDOW=300
+MAX_ROLLBACKS=3; ROLLBACK_WINDOW=1800
 LAST_EVENT_FILE="$MONITOR_DIR/last_event_nano.txt"
 ROLLBACK_COUNT_FILE="$MONITOR_DIR/rollback_count.txt"
 
@@ -30,9 +30,6 @@ mkdir -p "$MONITOR_DIR"
 [ -f "$FAILURE_COUNT_FILE" ] || echo "0" > "$FAILURE_COUNT_FILE"
 [ -f "$ROLLBACK_COUNT_FILE" ] || echo "0" > "$ROLLBACK_COUNT_FILE"
 
-# Crashes that Docker already recovered from (restart policy) are gone from `docker inspect` a moment later, so they are read
-# from Docker's event stream instead: "die" with a non-zero exit code, or "oom", of THIS container (same id: a container replaced
-# by a deploy has another id and is ignored). Prints "oom 137" or "exit_code <code>" when something crashed since the last look.
 recovered_crash() {
     local cid nano last_nano since out until_s
     cid=$(docker inspect --format '{{.Id}}' "$ACTIVE_CONTAINER" 2>/dev/null || true)
@@ -44,9 +41,7 @@ recovered_crash() {
     until_s=$(( $(date +%s) + 1 ))
     out=$(docker events --since "$since" --until "$until_s" --filter "container=$ACTIVE_CONTAINER" --filter event=die --filter event=oom \
           --format '{{.TimeNano}} {{.Action}} {{.Actor.ID}} {{index .Actor.Attributes "exitCode"}}' 2>/dev/null || true)
-    # the bookmark is exactly where this look ended: no gap (a crash right after it is seen next time) and no repeat
     echo "$(( until_s * 1000000000 ))" > "$LAST_EVENT_FILE"
-    # one line per crash, so every crash gets its own autopsy. An OOM kill produces an "oom" event AND a "die" with 137: count it once.
     local oom=0 any=1 deaths=""
     while read -r t action id code; do
         [ -n "${t:-}" ] || continue
@@ -63,7 +58,7 @@ recovered_crash() {
 
 report_crash() {
     local reason="$1" exit_code="$2" oom_killed="$3" recovered="${4:-false}"
-    load_api_key || true   # the server may have created the key after this monitor started
+    load_api_key || true
     if [ -n "${BACKEND_URL:-}" ] && [ -n "${SENTINEL_API_KEY:-}" ]; then
         local payload="{\"reason\":\"$reason\",\"exit_code\":$exit_code,\"oom_killed\":$oom_killed,\"recovered\":$recovered}"
         local code
@@ -81,7 +76,6 @@ report_crash() {
     return 1
 }
 
-# How many lines of a log file of epoch seconds are newer than <window> seconds. Older lines are dropped from the file.
 recent_count() {
     local file="$1" window="$2" cutoff n
     [ -f "$file" ] || { echo 0; return; }
@@ -104,8 +98,6 @@ do
         continue
     fi
 
-    # A deploy is replacing the container right now: wait. (The old container's "die" events are ignored later by their container
-    # id, which no longer matches; nothing has to be dropped, so a crash of the NEW container is never lost.)
     if [ -f "$REPO_DIR/.deploy.lock" ]; then
         sleep "$POLL_SECONDS"
         continue
@@ -115,8 +107,6 @@ do
     CRASH_EXIT_CODE="null"
     CRASH_OOM="false"
 
-    # 1. Crashes since the last look, from Docker's own events (a container that Docker restarted is healthy again by now,
-    #    and its exit code is gone from `docker inspect`).
     NEW_CRASHES=$(recovered_crash || true)
     if [ -n "$NEW_CRASHES" ]; then
         NOW=$(date +%s)
@@ -124,7 +114,6 @@ do
     fi
     RECENT_CRASHES=$(recent_count "$CRASH_LOG" "$LOOP_WINDOW")
 
-    # 2. The container itself: restarting right now, or three crashes in five minutes, or stopped
     INSPECT=$(docker inspect --format '{{.State.Running}} {{.State.OOMKilled}} {{.State.ExitCode}} {{.State.Status}}' "$ACTIVE_CONTAINER" 2>/dev/null || true)
     if [ -n "$INSPECT" ]; then
         read -r C_RUNNING C_OOM C_EXIT C_STATUS <<< "$INSPECT"
@@ -138,7 +127,6 @@ do
         fi
     fi
 
-    # 3. Health
     if [ -z "$CRASH_REASON" ]; then
         STATUS_CODE=$(curl -s -o /dev/null -w "%{http_code}" --connect-timeout 5 --max-time 10 "$HEALTH_URL" 2>/dev/null || echo "000")
         FAILURE_COUNT=$(cat "$FAILURE_COUNT_FILE")
@@ -154,7 +142,6 @@ do
         fi
     fi
 
-    # 4. Isolated crashes that Docker already recovered from: record each (autopsy + alert), do not roll back
     if [ -z "$CRASH_REASON" ] && [ -n "$NEW_CRASHES" ]; then
         N=0
         while read -r R_REASON R_CODE; do
@@ -165,7 +152,6 @@ do
         done <<< "$NEW_CRASHES"
     fi
 
-    # 5. Something that needs the running version replaced
     if [ -n "$CRASH_REASON" ]; then
         if [ "$(recent_count "$ROLLBACK_LOG" "$ROLLBACK_WINDOW")" -ge "$MAX_ROLLBACKS" ]; then
             log_error "$MAX_ROLLBACKS automatic rollbacks in the last $((ROLLBACK_WINDOW / 60)) minutes: not rolling back again for now ($CRASH_REASON). Fix the app or roll back by hand."
@@ -173,7 +159,7 @@ do
             continue
         fi
         date +%s >> "$ROLLBACK_LOG"
-        echo "$(( $(cat "$ROLLBACK_COUNT_FILE" 2>/dev/null || echo 0) + 1 ))" > "$ROLLBACK_COUNT_FILE"   # lifetime total, for information
+        echo "$(( $(cat "$ROLLBACK_COUNT_FILE" 2>/dev/null || echo 0) + 1 ))" > "$ROLLBACK_COUNT_FILE"
 
         if ! report_crash "$CRASH_REASON" "$CRASH_EXIT_CODE" "$CRASH_OOM"; then
             if [ ! -f "$PREVIOUS_IMAGE_FILE" ]; then
@@ -187,8 +173,6 @@ do
         fi
         echo "0" > "$FAILURE_COUNT_FILE"
         : > "$CRASH_LOG"
-        # the rollback replaces the container: give it time to finish. Events of the replaced container are ignored by their id;
-        # crashes of the new one are kept and read at the next look.
         sleep "${ROLLBACK_SETTLE_SECONDS:-45}"
         echo "0" > "$FAILURE_COUNT_FILE"
     fi

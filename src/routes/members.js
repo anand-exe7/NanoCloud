@@ -1,17 +1,3 @@
-// Organization, members, invites and who can reach which app (docs/ROADMAP_ROUND2.md, MVP item 1).
-// Which role may call each route is decided in services/policy.js (members.manage = owner).
-//
-//   GET    /orgs/me                    who am I, my role, my permissions, the apps I can reach (any signed-in user)
-//   PATCH  /orgs/me                    rename the organization
-//   GET    /members                    everyone, with role and the apps they can reach
-//   PATCH  /members/:id                change a role (never leaves the organization without an owner)
-//   DELETE /members/:id                remove a member (their apps move to you)
-//   GET    /invites                    invite links and their status
-//   POST   /invites                    create an invite link { role, apps?, note?, expires_in_hours? }
-//   DELETE /invites/:id                revoke an unused invite
-//   GET    /invites/:token             PUBLIC: what the sign-up page shows for a link
-//   GET    /apps/:repoName/access      who can reach one app
-//   PUT    /apps/:repoName/access      set exactly who can reach one app { user_ids: [...] }
 
 const express = require('express');
 const authMiddleware = require('../middleware/authMiddleware');
@@ -28,7 +14,6 @@ const router = express.Router();
 
 const isId = (v) => /^\d{1,9}$/.test(String(v));
 
-// ---- me and the organization ---------------------------------------------------------------------------------
 
 router.get('/orgs/me', authMiddleware, apiRateLimiter, (req, res) => {
   res.json({ ...accessService.describeUser(req.user), mode: teamService.getMode() });
@@ -50,7 +35,6 @@ router.patch('/orgs/me', authMiddleware, apiRateLimiter, (req, res) => {
   res.json({ ...accessService.getOrg(), mode: teamService.getMode() });
 });
 
-// ---- members -----------------------------------------------------------------------------------------------------
 
 function appsOf(userId) {
   const db = getDb();
@@ -92,7 +76,6 @@ router.delete('/members/:id', authMiddleware, apiRateLimiter, (req, res) => {
     return res.status(409).json({ message: 'There must always be at least one owner' });
   }
 
-  // Their apps and projects keep running: they move to the owner who removes them (or the first owner for the admin key).
   let heir = req.user.id;
   if (heir === 0) {
     const firstOwner = db.prepare("SELECT id FROM users WHERE role = 'owner' AND id != ? ORDER BY id LIMIT 1").get(id);
@@ -111,7 +94,6 @@ router.delete('/members/:id', authMiddleware, apiRateLimiter, (req, res) => {
   res.json({ message: 'Member removed', apps_moved_to: heir });
 });
 
-// ---- invites -----------------------------------------------------------------------------------------------------
 
 router.get('/invites', authMiddleware, apiRateLimiter, (req, res) => {
   res.json(inviteService.listInvites());
@@ -125,7 +107,6 @@ router.post('/invites', authMiddleware, apiRateLimiter, (req, res) => {
       createdBy: req.user.id === 0 ? null : req.user.id,
     });
     auditLogService.log(req.user, 'invite.create', 'invite', invite.id, { role: invite.role, apps: invite.apps.length });
-    // The token is shown only now. The sign-up page lives at /invite/<token>.
     res.status(201).json({ id: invite.id, role: invite.role, apps: invite.apps, expires_at: invite.expires_at, token: invite.token, path: `/invite/${invite.token}` });
   } catch (err) {
     if (err instanceof inviteService.InviteError) return res.status(400).json({ message: err.message });
@@ -140,14 +121,12 @@ router.delete('/invites/:id', authMiddleware, apiRateLimiter, (req, res) => {
   res.json({ message: 'Invite revoked' });
 });
 
-// Public: the link is the credential. Same answer for unknown, used, expired and revoked links.
 router.get('/invites/:token', apiRateLimiter, (req, res) => {
   const info = inviteService.describeInvite(req.params.token);
   if (!info) return res.status(404).json({ message: 'This invite is invalid or has expired' });
   res.json(info);
 });
 
-// ---- who can reach one app -----------------------------------------------------------------------------------------
 
 router.get('/apps/:repoName/access', authMiddleware, apiRateLimiter, (req, res) => {
   const { repoName } = req.params;
@@ -158,7 +137,7 @@ router.get('/apps/:repoName/access', authMiddleware, apiRateLimiter, (req, res) 
     SELECT u.id, u.username, u.role, g.branches FROM app_access g JOIN users u ON u.id = g.user_id WHERE g.repo_name = ? ORDER BY u.username
   `).all(repoName).map((u) => ({
     id: u.id, username: u.username, role: accessService.normalizeRole(u.role),
-    branches: u.branches ? JSON.parse(u.branches) : null, // null = any non-production branch
+    branches: u.branches ? JSON.parse(u.branches) : null,
   }));
   res.json({ repo_name: repoName, creator: creator && creator.id ? creator : null, granted });
 });
@@ -175,7 +154,6 @@ router.put('/apps/:repoName/access', authMiddleware, apiRateLimiter, (req, res) 
   const missing = wanted.filter((i) => !known.has(i));
   if (missing.length) return res.status(400).json({ message: `Unknown member id: ${missing[0]}` });
 
-  // Optional branch rules per member: { "<user id>": ["alice/*", "hotfix"] }. Omitted or empty = any non-production branch.
   const rulesIn = req.body.branches && typeof req.body.branches === 'object' && !Array.isArray(req.body.branches) ? req.body.branches : {};
   const rules = {};
   try {
@@ -187,7 +165,6 @@ router.put('/apps/:repoName/access', authMiddleware, apiRateLimiter, (req, res) 
   } catch (err) { return res.status(400).json({ message: err.message }); }
 
   db.transaction(() => {
-    // Keep the rules of people who stay, unless new rules were sent for them.
     const existingRules = {};
     for (const row of db.prepare('SELECT user_id, branches FROM app_access WHERE repo_name = ?').all(repoName)) existingRules[row.user_id] = row.branches;
     db.prepare('DELETE FROM app_access WHERE repo_name = ?').run(repoName);

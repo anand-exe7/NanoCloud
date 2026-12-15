@@ -1,4 +1,3 @@
-// Teams. Data: GET /teams, POST /teams.
 import { useState, useEffect } from 'react'
 import { toast } from 'sonner'
 import { Plus, Users } from 'lucide-react'

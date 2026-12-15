@@ -1,11 +1,3 @@
-// OWNER: Anand | docs/PLAN.md — Auto Status Page
-//
-// Public data for GET /status/:repo. Opt-in per app (alerts.json: status_page_public), off by default.
-// Exposes ONLY: a status word, recent deployment states + dates, and incident summaries from autopsies.
-// Never logs, env vars, commit hashes, image names or internal ids.
-//
-// Honest limit: Sentinel does not keep a history of health-check samples, so there is no real uptime
-// percentage. `uptime_percent` is null and the page reports incident counts instead.
 
 const alertService = require('./alertService');
 const flightRecorder = require('./flightRecorder');
@@ -30,10 +22,6 @@ function publicDeploymentState(state) {
   return 'in_progress';
 }
 
-/**
- * { repo_name, status: 'up'|'degraded'|'down', uptime_percent: null, incidents_30d, recent_deployments: [], incidents: [] }
- * Returns null when the app has not opted in (the route answers 404, so a private app is not even confirmed to exist).
- */
 function getPublicStatus(repoName) {
   if (!validateRepoName(repoName)) return null;
   if (!alertService.getAlertSettings(repoName).status_page_public) return null;

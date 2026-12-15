@@ -13,7 +13,6 @@ const { validateRepoName } = require('../middleware/validateInput');
 const router = express.Router();
 const SCOPES = ['production', 'preview', 'all'];
 
-// Reach check (the permission itself is decided by enforcePolicy): owner role, creator, or a grant.
 function requireAppOwnership(repoName, userId) {
   return require('../services/accessService').hasAppAccessById(userId, repoName);
 }
@@ -32,8 +31,6 @@ router.post('/apps/:repoName/env', authMiddleware, apiRateLimiter, (req, res) =>
       return res.status(400).json({ message: 'Invalid env var name' });
     }
 
-    // Where this variable is used. Solo: everywhere. Team: owners' variables are production-only by default, and a
-    // developer's variables can only reach previews (production secrets are the owners' business).
     const team = require('../services/teamService');
     const isOwnerLike = require('../services/accessService').can(req.user, 'app.deploy.production', repoName);
     const defaultScope = team.getMode() === 'team' ? (isOwnerLike ? 'production' : 'preview') : 'all';
@@ -110,15 +107,12 @@ router.delete('/apps/:repoName/env/:key', authMiddleware, apiRateLimiter, (req, 
   }
 });
 
-// Which variables each kind of deploy gets. Production secrets never reach previews, and a fork's build gets only
-// variables explicitly scoped "preview": code from a fork must never see anything shared with production.
 const ENV_KINDS = {
   production: { file: '.env.deployment', scopes: ['production', 'all'] },
   preview: { file: '.env.preview', scopes: ['preview', 'all'] },
   fork: { file: '.env.fork', scopes: ['preview'] },
 };
 
-/** Write one env file per kind (mode 600). A kind with no variables has its file removed so nothing stale stays. */
 function writeEnvFiles(repoName) {
   const rows = getDb().prepare('SELECT key, value_encrypted, scope FROM app_env_vars WHERE repo_name = ?').all(repoName);
   const envDir = path.join(config.REPOS_BASE_PATH, repoName);
@@ -143,7 +137,6 @@ function writeEnvFiles(repoName) {
   return written;
 }
 
-/** The production env file (what the older callers expect). Also refreshes the preview and fork files. */
 function writeEnvFile(repoName) {
   return writeEnvFiles(repoName).production;
 }
@@ -168,15 +161,13 @@ router.delete('/apps/:repoName', authMiddleware, apiRateLimiter, (req, res) => {
     if (!validateRepoName(repoName)) return res.status(400).json({ message: 'Invalid repo name' });
     if (!requireAppOwnership(repoName, req.user.id)) return res.status(404).json({ message: 'App not found' });
 
-    // Log first: logging after the folder is removed would create it again
     logger.log(repoName, 'INFO', '-', 'App deleted');
 
-    // Everything that belongs to the app goes (the audit trail stays: it is the record that it existed)
     const db = getDb();
     for (const table of ['app_env_vars', 'deployments', 'app_sources', 'app_access', 'autopsies', 'custom_domains']) {
       try {
         if (db.prepare(`PRAGMA table_info(${table})`).all().some((c) => c.name === 'repo_name')) db.prepare('DEL' + `ETE FROM ${table} WHERE repo_name = ?`).run(repoName);
-      } catch { /* table not present in this version */ }
+      } catch {}
     }
     appConfigService.deleteAppConfigFile(repoName);
 
@@ -188,10 +179,9 @@ router.delete('/apps/:repoName', authMiddleware, apiRateLimiter, (req, res) => {
     const child = require('child_process');
     try {
       child.execSync(`docker rm -f ${repoName} 2>/dev/null || true`);
-      // its preview containers too
       child.execSync(`docker ps -a --format '{{.Names}}' | grep -E '^${repoName}-pv-' | xargs -r docker rm -f 2>/dev/null || true`);
       child.execSync(`docker rmi $(docker images --format '{{.Repository}}:{{.Tag}}' | grep -i "^${repoName}:") 2>/dev/null || true`);
-    } catch { /* ignore docker cleanup errors */ }
+    } catch {}
 
     try {
       const nginxConfig = `/etc/nginx/sites-available/sentinel-${repoName}.conf`;
@@ -199,7 +189,7 @@ router.delete('/apps/:repoName', authMiddleware, apiRateLimiter, (req, res) => {
       if (fs.existsSync(nginxConfig)) fs.unlinkSync(nginxConfig);
       if (fs.existsSync(nginxEnabled)) fs.unlinkSync(nginxEnabled);
       child.execSync('nginx -s reload 2>/dev/null || true');
-    } catch { /* ignore nginx cleanup errors */ }
+    } catch {}
 
     res.json({ message: 'App deleted', repo_name: repoName });
   } catch (err) {
