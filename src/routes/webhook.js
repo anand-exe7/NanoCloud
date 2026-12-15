@@ -71,8 +71,6 @@ router.post('/webhook', webhookRateLimiter, express.raw({ type: 'application/jso
     return res.status(200).json({ message: 'Ignored non-branch push' });
   }
 
-  // Who sent this push? A registered source (the upstream repo or a member's fork), a brand-new app, or a stranger
-  // whose repository merely has the same name as one of our apps (ignored: it must not reach that app).
   const repoField = payload.repository || {};
   const fullName = repoField.full_name || teamService.fullNameFromUrl(repoField.clone_url || repoField.html_url) || '';
   const source = teamService.resolveSource({ repoName, fullName });
@@ -82,31 +80,26 @@ router.post('/webhook', webhookRateLimiter, express.raw({ type: 'application/jso
   }
   const fork = source.status === 'known' && source.kind === 'fork';
   const appName = source.status === 'known' ? source.repo_name : repoName;
-  // A fork's preview is named after its owner so two people's branches never collide; its code lives in its own folder.
   const previewKey = fork ? teamService.forkPreviewKey(fullName, branch) : branch;
   const sourceSubdir = fork ? `source-fork-${slugify(fullName.split('/')[0])}` : 'source';
 
-  // Handle branch deletion — clean up preview
   if (payload.deleted) {
     logger.log(appName, 'INFO', '-', `Branch deleted: ${branch}${fork ? ` (fork ${fullName})` : ''}`);
     const app = appConfigService.getAppConfig(appName);
     if (fork || !teamService.isProduction(appName, branch)) {
-      // Remove the preview container and its state even when the preview was never registered (no nginx on this host).
       require('child_process').execFile('docker', ['rm', '-f', previewContainerName(appName, previewKey)], () => {});
       try {
         fs.rmSync(path.join(config.REPOS_BASE_PATH, appName, 'previews', slugify(previewKey)), { recursive: true, force: true });
-      } catch { /* nothing to remove */ }
+      } catch {}
     }
     if (app && app.previews && app.previews[previewKey]) {
       const prev = app.previews[previewKey];
       logger.log(appName, 'INFO', '-', `Cleaning up preview for ${previewKey} (port ${prev.host_port})`);
-      // Remove nginx config and Cloudflare route
       if (prev.domain) {
         require('../services/domainService').removePreviewRouting(appName, prev.domain);
       } else {
         require('../services/domainService').applyRouting(appName);
       }
-      // Remove preview from app config (the container was removed above)
       const previews = app.previews || {};
       delete previews[previewKey];
       appConfigService.updateAppConfig(appName, { previews });
@@ -128,7 +121,6 @@ router.post('/webhook', webhookRateLimiter, express.raw({ type: 'application/jso
     return res.status(400).json({ message: 'Repository URL must be from github.com' });
   }
 
-  // A fork's push is always a preview, even if the branch is called main. Production is the upstream's production branch.
   const isProd = !fork && teamService.isProduction(appName, branch);
   const isPreview = !isProd;
 
@@ -136,14 +128,12 @@ router.post('/webhook', webhookRateLimiter, express.raw({ type: 'application/jso
     const isNew = source.status === 'new';
     appConfigService.createAppConfig(appName, repoUrl);
     if (isNew) {
-      // First push of a brand-new app: its repository becomes the upstream source, and a team gets production approval.
       if (teamService.validFullName(fullName)) {
-        try { teamService.registerSource({ repoName: appName, fullName, kind: 'upstream' }); } catch { /* already connected elsewhere */ }
+        try { teamService.registerSource({ repoName: appName, fullName, kind: 'upstream' }); } catch {}
       }
       if (teamService.getMode() === 'team') teamService.setProtection(appName, { require_approval: true });
     }
     if (isProd) {
-      // An app gets <app>.<base domain> only when a base domain is set up (Admin, Domain). Otherwise it keeps its port.
       if (config.BASE_DOMAIN) appConfigService.updateAppConfig(appName, { domain: `${appName.toLowerCase()}.${config.BASE_DOMAIN}` });
       if (appName.toLowerCase() === 'sentinel') {
         appConfigService.updateAppConfig(appName, { is_sentinel: true, container_port: null });
@@ -155,15 +145,11 @@ router.post('/webhook', webhookRateLimiter, express.raw({ type: 'application/jso
   }
 
   try {
-    // Production in a team: an owner must approve first. Nothing is built or started yet.
     if (isProd && teamService.requiresApproval(appName)) {
       const request = approvalService.requestProduction({ repoName: appName, branch, commitHash, requestedBy: pusher, repoUrl });
       return res.status(202).json({ deployment_id: request.deployment_id, state: request.state, is_preview: false, message: 'Waiting for an owner to approve' });
     }
 
-    // GitHub redelivers (its Redeliver button, or a retry after a slow reply). While the same commit is still being
-    // deployed on this branch, that is the same push: answer with the running deployment instead of starting a second
-    // pipeline. Once it has finished or failed, a redelivery is allowed to deploy again (that is how a retry works).
     if (commitHash) {
       const running = deploymentService.listByApp(appName).find((d) =>
         d.branch === previewKey && d.commit_hash === commitHash && deploymentService.RUNNING_STATES.includes(d.state));
@@ -182,7 +168,6 @@ router.post('/webhook', webhookRateLimiter, express.raw({ type: 'application/jso
     const healthPath = appCfg && appCfg.health_path || '/health';
 
     if (isPreview) {
-      // A preview keeps its own port across pushes.
       const existingPreview = appCfg && appCfg.previews && appCfg.previews[previewKey];
       hostPort = (existingPreview && existingPreview.host_port) || reusablePreviewPort(appName, slugify(previewKey)) || await allocatePort(appName);
     } else {
@@ -199,14 +184,13 @@ router.post('/webhook', webhookRateLimiter, express.raw({ type: 'application/jso
       logger.log(appName, 'INFO', deployment.deployment_id, `Auto-assigned host_port: ${hostPort}`);
     }
 
-    // Write the env files (production / preview / fork) before the pipeline picks one
     try { writeEnvFiles(appName); } catch (e) { logger.log(appName, 'WARN', '-', `Failed to write env files: ${e.message}`); }
 
     pipelineService.trigger(appName, deployment.deployment_id, repoUrl, commitHash, hostPort, containerPort, healthPath, previewKey, {
       envKind: teamService.envKind({ production: isProd, fork }),
       sourceSubdir,
       gitBranch: branch,
-      gitUserId: source.status === 'known' ? source.user_id : null, // a fork is cloned with its owner's GitHub token
+      gitUserId: source.status === 'known' ? source.user_id : null,
     });
     res.status(200).json({ deployment_id: deployment.deployment_id, is_preview: isPreview, fork });
   } catch (err) {

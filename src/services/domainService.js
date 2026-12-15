@@ -1,11 +1,3 @@
-// Domains of an app: its automatic address (<app>.<base domain>) and custom domains a member adds.
-//
-// Rules (the old domains API had none of them):
-//   - a domain is a plain hostname (no wildcard, no port) and belongs to ONE app on this server
-//   - the dashboard host (sentinel.<base domain>) and the base domain itself are reserved
-//   - a custom domain is only routed after its owner is proven: a TXT record "_sentinel.<domain>" holding a code only
-//     this server can produce. A domain inside the base domain's own Cloudflare zone is trusted without it.
-//   - routing is applied in the background and its result is reported, never hidden (no "|| true")
 
 const crypto = require('crypto');
 const dns = require('dns').promises;
@@ -18,10 +10,10 @@ const appConfigService = require('./appConfigService');
 const logger = require('./loggerService');
 
 class DomainError extends Error {
-  constructor(code, message) { super(message); this.name = 'DomainError'; this.code = code; } // INVALID | CONFLICT | NOT_FOUND | UNVERIFIED
+  constructor(code, message) { super(message); this.name = 'DomainError'; this.code = code; }
 }
 
-let resolver = { resolveTxt: (name) => dns.resolveTxt(name) }; // tests replace it
+let resolver = { resolveTxt: (name) => dns.resolveTxt(name) };
 function setResolver(r) { resolver = r || { resolveTxt: (name) => dns.resolveTxt(name) }; }
 
 function reserved() {
@@ -36,7 +28,6 @@ function cleanForAdd(raw) {
   return d;
 }
 
-/** The app that already uses this domain (its automatic address or a custom one), or null. */
 function ownerOf(domain) {
   for (const app of appConfigService.getAllAppConfigs()) {
     if (app.domain && app.domain.toLowerCase() === domain) return app.repo_name;
@@ -55,7 +46,6 @@ function zoneTrusted(domain) {
   try { return insideZone(domain) && require('./cloudflareService').isConnected(); } catch { return false; }
 }
 
-/** The TXT record that proves ownership of `domain` for `repoName`. */
 function challenge(repoName, domain) {
   let key = settingsService.getSecret('domain_challenge_key');
   if (!key) { key = crypto.randomBytes(32).toString('hex'); settingsService.setSecret('domain_challenge_key', key); }
@@ -79,12 +69,11 @@ function list(repoName) {
   return out;
 }
 
-/** Where a custom domain's DNS must point once verified (shown to the user). */
 function routingTarget() {
   try {
     const t = require('./cloudflareService').tunnelHostname();
     if (t) return { type: 'CNAME', value: t };
-  } catch { /* not connected */ }
+  } catch {}
   return null;
 }
 
@@ -102,7 +91,6 @@ function add(repoName, rawDomain) {
   return list(repoName).find((d) => d.domain === domain);
 }
 
-/** Check the DNS proof. Resolves to the domain entry; throws UNVERIFIED with what to publish if it is not there yet. */
 async function verify(repoName, rawDomain) {
   const domain = settingsService.cleanDomain(rawDomain);
   const app = appConfigService.getAppConfig(repoName);
@@ -130,7 +118,6 @@ function remove(repoName, rawDomain) {
   applyRouting(repoName);
 }
 
-/** Domains that are really routed: the automatic one and the verified custom ones. */
 function routedDomains(app) {
   const out = [];
   if (app.domain) out.push(app.domain.toLowerCase());
@@ -140,17 +127,13 @@ function routedDomains(app) {
 
 function routingMode() {
   if (process.env.ROUTING_MODE) return process.env.ROUTING_MODE;
-  try { if (require('./cloudflareService').isConnected()) return 'tunnel'; } catch { /* not connected */ }
+  try { if (require('./cloudflareService').isConnected()) return 'tunnel'; } catch {}
   return settingsService.baseDomain() ? 'nginx' : 'none';
 }
 
-/**
- * The address GitHub can reach this server at, or null. With Cloudflare connected it is https://sentinel.<base>; otherwise
- * PUBLIC_URL (set by the operator when the server is reachable some other way). localhost is never public.
- */
 function publicUrl() {
   const base = settingsService.baseDomain();
-  try { if (base && require('./cloudflareService').isConnected()) return `https://sentinel.${base}`; } catch { /* not connected */ }
+  try { if (base && require('./cloudflareService').isConnected()) return `https://sentinel.${base}`; } catch {}
   const env = String(process.env.PUBLIC_URL || '').trim().replace(/\/+$/, '');
   return /^https?:\/\/[^\s/]+\.[^\s/]+/.test(env) && !/^https?:\/\/(localhost|127\.|\[::1\])/.test(env) ? env : null;
 }
@@ -160,7 +143,6 @@ function webhookUrl() {
   return u ? `${u}/webhook` : null;
 }
 
-/** nginx inside the Docker image (INTERNAL_NGINX=1) sits between the tunnel and the apps, so canary and blue-green work there too. */
 function internalNginx() { return process.env.INTERNAL_NGINX === '1'; }
 
 function writeNginx(repoName, domain, { port, main = true } = {}) {
@@ -179,7 +161,6 @@ function writeNginx(repoName, domain, { port, main = true } = {}) {
   });
 }
 
-/** Apply the app's current domains to whatever serves them. Runs in the background; failures are logged. */
 async function applyRouting(repoName) {
   const mode = routingMode();
   const app = appConfigService.getAppConfig(repoName);
@@ -214,25 +195,19 @@ function removePreviewRouting(repoName, domain) {
     const avail = nginxConfPath(domain);
     const enabledDir = process.env.NGINX_SITES_ENABLED || '/etc/nginx/sites-enabled';
     const enabled = path.join(enabledDir, path.basename(avail));
-    try { fs.rmSync(avail, { force: true }); } catch { /* ignore */ }
-    try { fs.rmSync(enabled, { force: true }); } catch { /* ignore */ }
+    try { fs.rmSync(avail, { force: true }); } catch {}
+    try { fs.rmSync(enabled, { force: true }); } catch {}
     const reloadCmd = process.env.NGINX_RELOAD_CMD || 'nginx -s reload 2>/dev/null || systemctl reload nginx 2>/dev/null || true';
     require('child_process').exec(reloadCmd, () => {});
   }
   return applyRouting(repoName);
 }
 
-/** Where nginx-config.sh keeps the server block of a domain (same naming as the script). */
 function nginxConfPath(domain) {
   const dir = process.env.NGINX_SITES_AVAILABLE || '/etc/nginx/sites-available';
   return path.join(dir, `sentinel-${String(domain).replace(/[^a-zA-Z0-9-]/g, '-')}.conf`);
 }
 
-/**
- * Docker install only: apps deployed before nginx was added to the image (or whose block was lost) have no server block, and the
- * tunnel now points at nginx. Create the MISSING blocks at start. A block that exists is never touched, so a canary that is
- * running keeps its traffic split. Resolves with the list of domains that were created.
- */
 async function reconcileNginx() {
   if (!internalNginx() || routingMode() !== 'tunnel') return [];
   const made = [];

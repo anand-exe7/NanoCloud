@@ -1,13 +1,10 @@
 #!/bin/bash
-# Verifies build_run_opts (scripts/common.sh) and that rollback.sh uses it with the app's env file.
-# Run: bash test/unit/run_opts.test.sh   (needs no Docker daemon: uses a fake `docker` on PATH)
 set -uo pipefail
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
 FAIL=0
 check() { if [ "$2" = "$3" ]; then echo "ok   $1"; else echo "FAIL $1"; echo "  expected: $3"; echo "  actual:   $2"; FAIL=1; fi; }
 
-# --- 1. option list is exactly what deploy.sh used before the refactor
 cd "$ROOT/scripts" && . ./common.sh
 EXPECTED='-d --restart unless-stopped -p 8080:3000 --name myapp --memory=512m --cpus=1.0 --security-opt=no-new-privileges:true --cap-drop=ALL --cap-add=NET_BIND_SERVICE --user=1000:1000 --tmpfs /var/cache/nginx:uid=1000,gid=1000,size=32M --tmpfs /var/run:uid=1000,gid=1000,size=16M --tmpfs /tmp:uid=1000,gid=1000,size=64M'
 build_run_opts myapp 8080 3000 ""
@@ -20,19 +17,17 @@ check "options with env file" "${RUN_OPTS[*]}" "$EXPECTED --env-file $TMP/env"
 build_run_opts myapp 8080 3000 "$TMP/missing"
 check "missing env file is ignored" "${RUN_OPTS[*]}" "$EXPECTED"
 
-# --- 2. rollback.sh passes the env file + hardening to docker run (fake docker)
 mkdir -p "$TMP/bin" "$TMP/repos/myapp"
 cat > "$TMP/bin/docker" <<'EOF'
 #!/bin/bash
 echo "$*" >> "$FAKE_DOCKER_LOG"
-case "$1" in inspect) exit 1;; esac   # container not found
+case "$1" in inspect) exit 1;; esac
 exit 0
 EOF
 chmod +x "$TMP/bin/docker"
 echo "myapp:good" > "$TMP/repos/myapp/previous_image.txt"
 echo "myapp" > "$TMP/repos/myapp/active_container.txt"
 echo "SECRET=1" > "$TMP/repos/myapp/.env.deployment"
-# stub verify.sh so rollback.sh does not curl; run from a copy of scripts/
 cp -R "$ROOT/scripts" "$TMP/scripts"
 printf '#!/bin/bash\nexit 0\n' > "$TMP/scripts/verify.sh"
 export FAKE_DOCKER_LOG="$TMP/docker.log"; : > "$FAKE_DOCKER_LOG"

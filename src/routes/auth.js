@@ -9,8 +9,6 @@ const { apiRateLimiter, loginRateLimiter } = require('../middleware/rateLimiter'
 
 const router = express.Router();
 
-// Tells the login page whether "Create account" can work: only for the very first user, or with OPEN_SIGNUP=1.
-// Everyone else signs up through an invite link.
 router.get('/auth/signup-status', apiRateLimiter, (req, res) => {
   res.json(inviteService.signupStatus());
 });
@@ -27,7 +25,6 @@ router.post('/auth/register', apiRateLimiter, async (req, res) => {
     }
 
     const db = getDb();
-    // Sign-up rule: the first user is the Owner; everyone else needs a valid invite link (or OPEN_SIGNUP=1).
     const signup = inviteService.signupDecision(body.invite);
     if (!signup.allowed) return res.status(403).json({ message: signup.message });
 
@@ -41,8 +38,6 @@ router.post('/auth/register', apiRateLimiter, async (req, res) => {
     const apiKeyHash = authService.hashToken(apiKey);
     let result;
     try {
-      // Create the user and use up the invite together, so one invite can never create two users.
-      // Re-check first-user bootstrap inside the transaction to prevent concurrent uninvited owner races.
       result = db.transaction(() => {
         if (!signup.invite && signup.role === 'owner' && process.env.OPEN_SIGNUP !== '1') {
           const count = db.prepare('SELECT COUNT(*) AS c FROM users').get().c;
@@ -67,7 +62,7 @@ router.post('/auth/register', apiRateLimiter, async (req, res) => {
 
     res.cookie('refreshToken', refreshToken, {
       httpOnly: true,
-      secure: req.secure, // true when the browser reached us over HTTPS (the tunnel/nginx say so: trust proxy)
+      secure: req.secure,
       sameSite: 'strict',
       maxAge: 7 * 24 * 60 * 60 * 1000,
       path: '/auth',
@@ -111,7 +106,7 @@ router.post('/auth/login', apiRateLimiter, loginRateLimiter, async (req, res) =>
 
     res.cookie('refreshToken', refreshToken, {
       httpOnly: true,
-      secure: req.secure, // true when the browser reached us over HTTPS (the tunnel/nginx say so: trust proxy)
+      secure: req.secure,
       sameSite: 'strict',
       maxAge: 7 * 24 * 60 * 60 * 1000,
       path: '/auth',
@@ -154,7 +149,7 @@ router.post('/auth/refresh', apiRateLimiter, (req, res) => {
 
     res.cookie('refreshToken', refreshToken, {
       httpOnly: true,
-      secure: req.secure, // true when the browser reached us over HTTPS (the tunnel/nginx say so: trust proxy)
+      secure: req.secure,
       sameSite: 'strict',
       maxAge: 7 * 24 * 60 * 60 * 1000,
       path: '/auth',

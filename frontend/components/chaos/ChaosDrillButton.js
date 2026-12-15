@@ -1,6 +1,3 @@
-// Chaos Drill (add-on 6): kills the app container on purpose and measures how fast it comes back.
-//   POST /apps/:repo/chaos { confirm: true } -> { drill_id }, then poll GET /apps/:repo/chaos/:drillId
-// The server must have CHAOS_DRILL=1 (the API answers 403 otherwise).
 import { useState, useEffect, useRef } from 'react'
 import Link from 'next/link'
 import { Zap, CircleCheck, Loader2 } from 'lucide-react'

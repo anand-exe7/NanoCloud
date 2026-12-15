@@ -1,5 +1,3 @@
-// OWNER: Mirudull | PLAN: docs/PLAN.md — USP 1 (Flight Recorder)
-// Autopsy contract: docs/PLAN.md §3.
 const cp = require('child_process');
 const crypto = require('crypto');
 const fs = require('fs');
@@ -49,14 +47,9 @@ function rowToAutopsy(row) {
   };
 }
 
-/**
- * Inspect the app's live container. Return null if healthy, otherwise
- * { reason: 'oom'|'exit_code'|'restart_loop'|'health_fail', exit_code, oom_killed }.
- */
 function detectCrash(repoName, opts = {}) {
   if (!validateRepoName(repoName)) throw new Error('Invalid repository name');
   const repoDir = path.join(config.REPOS_BASE_PATH, repoName);
-  // Skip quarantined apps (quarantineService marker) so automation never restarts them.
   if (fs.existsSync(path.join(repoDir, 'quarantined.txt'))) return null;
   const activeFile = path.join(repoDir, 'active_container.txt');
   if (!fs.existsSync(activeFile)) return null;
@@ -119,7 +112,6 @@ function getCommitInfo(repoName, deploymentId) {
 }
 
 function getMetricsSnapshot(repoName) {
-  // shortcut: captures point-in-time stats at crash time (no rolling history buffer), upgrade when monitoring history is added
   const container = runtimeLogService.getContainerName(repoName);
   try {
     const match = monitoringService.getContainerMetrics().find((c) => c.name === container);
@@ -130,10 +122,6 @@ function getMetricsSnapshot(repoName) {
   return { cpu_percent: 0, mem_percent: 0, samples: [] };
 }
 
-/**
- * Build a full autopsy object: reason, log_tail (redacted via logRedaction),
- * metrics, and commit diff (bad vs last good). Does not save.
- */
 function captureAutopsy(repoName, deploymentId, crashInfo = {}) {
   if (!validateRepoName(repoName)) throw new Error('Invalid repository name');
   let resolvedDeploymentId = deploymentId || null;
@@ -163,7 +151,6 @@ function captureAutopsy(repoName, deploymentId, crashInfo = {}) {
   };
 }
 
-/** Persist the autopsy in SQLite. Returns the saved record with its id. */
 function saveAutopsy(autopsy) {
   const db = getDb();
   const record = Object.assign({
@@ -243,13 +230,8 @@ function findRollbackTarget(repoName, badDeploymentId) {
   return null;
 }
 
-/**
- * Optional stretch: ask Claude for a plain-text root-cause summary of an autopsy.
- * Opt-in (AI_ROOT_CAUSE=1 + ANTHROPIC_API_KEY), advisory only, no tools, fails open returning null.
- */
 async function explainWithAI(autopsy) {
   if (process.env.AI_ROOT_CAUSE !== '1' || !process.env.ANTHROPIC_API_KEY || !autopsy) return null;
-  // its own setting: AI_REVIEW_MODEL belongs to the separate AI Review feature (different default model)
   const model = process.env.AI_ROOT_CAUSE_MODEL || 'claude-haiku-4-5-20251001';
   const logs = Array.isArray(autopsy.log_tail) ? autopsy.log_tail.slice(-60).join('\n').slice(0, 8000) : '';
   const files = Array.isArray(autopsy.commit?.changed_files) ? autopsy.commit.changed_files.join(', ') : '';
@@ -281,22 +263,15 @@ async function explainWithAI(autopsy) {
   }
 }
 
-/**
- * Full flow on a detected crash:
- * capture -> save -> trigger rollback -> alertService.sendCrashAlert(autopsy).
- */
 function handleCrash(repoName, deploymentId, crashInfo) {
   let info = crashInfo || detectCrash(repoName);
   if (!info) return null;
 
-  // Chaos Drill (add-on 6): a crash while a drill is running is the drill's own `docker kill`. Mark it as a
-  // drill and do not call it an out-of-memory kill: `docker kill` also exits with 137.
   let activeDrill = null;
   try { activeDrill = chaosService.activeDrill(repoName); } catch {}
   if (activeDrill && !info.drill) info = { ...info, drill: true, reason: 'exit_code', oom_killed: false };
 
   const autopsy = captureAutopsy(repoName, deploymentId, info);
-  // Failure Playbooks: an intentional drill crash has nothing to diagnose. Never block crash recovery.
   if (!autopsy.drill) {
     try {
       const suggestions = failurePlaybooks.diagnose(autopsy);
@@ -304,8 +279,6 @@ function handleCrash(repoName, deploymentId, crashInfo) {
     } catch {}
   }
 
-  // A crash that Docker has already recovered from (the app is running again) is recorded and alerted, but not rolled back:
-  // only a repeated failure (restart loop, failing health) replaces the running version.
   const target = info.recovered ? null : findRollbackTarget(repoName, autopsy.deployment_id);
   if (target) {
     autopsy.rolled_back_to = target.deployment_id;
@@ -344,11 +317,9 @@ function handleCrash(repoName, deploymentId, crashInfo) {
     );
   }
 
-  // alertService is owned by Anand and may still be a stub; fail open so rollback always runs.
   try {
     const res = alertService.sendCrashAlert(saved);
     if (res && typeof res.then === 'function') {
-      // The real alertService resolves { sent, failed }: only mark the alert as sent when something was delivered.
       res.then((r) => { if (!r || r.sent > 0) try { updateAutopsy(saved.id, { alert_sent: true }); } catch {} }).catch(() => {});
     } else {
       saved = updateAutopsy(saved.id, { alert_sent: true });
@@ -367,7 +338,6 @@ function handleCrash(repoName, deploymentId, crashInfo) {
   return saved;
 }
 
-/** Lightweight live container check for /apps and /overview. Fails open (returns null) when Docker is unavailable. */
 function inspectContainerState(repoName) {
   if (!validateRepoName(repoName)) return null;
   const activeFile = path.join(config.REPOS_BASE_PATH, repoName, 'active_container.txt');

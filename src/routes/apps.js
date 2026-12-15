@@ -17,7 +17,6 @@ const domainService = require('../services/domainService');
 
 const router = express.Router();
 
-// Reach check (the permission itself is decided by enforcePolicy): owner role, creator, or a grant.
 function requireAppOwnership(repoName, userId) {
   return require('../services/accessService').hasAppAccessById(userId, repoName);
 }
@@ -42,7 +41,6 @@ function appStatusWithContainer(repoName) {
 }
 
 router.get('/apps', authMiddleware, apiRateLimiter, (req, res) => {
-  // Only the apps this user may reach: all of them for an owner, otherwise created or granted apps.
   const names = require('../services/accessService').listAccessibleApps(req.user);
   const apps = names.map(name => {
     const cfg = appConfigService.getAppConfig(name);
@@ -164,7 +162,6 @@ router.patch('/apps/:repoName/domain', authMiddleware, apiRateLimiter, (req, res
     return res.status(400).json({ message: 'Invalid repository name' });
   }
 
-  // A real hostname, or null to clear the automatic address. Never "x" or "a;b" (it ends up in proxy configs).
   if (domain !== null && (typeof domain !== 'string' || !domain)) {
     return res.status(400).json({ message: 'domain must be a hostname like app.example.com, or null to clear it' });
   }
@@ -186,7 +183,7 @@ router.patch('/apps/:repoName/domain', authMiddleware, apiRateLimiter, (req, res
   try {
     const updated = appConfigService.updateAppConfig(repoName, update);
     if (!(req.body && req.body.skip_routing === true && req.user && req.user.id === 0)) {
-      domainService.applyRouting(repoName); // background: Cloudflare routes or nginx, failures are logged
+      domainService.applyRouting(repoName);
     }
     res.json(updated);
   } catch (err) {
@@ -194,7 +191,6 @@ router.patch('/apps/:repoName/domain', authMiddleware, apiRateLimiter, (req, res
   }
 });
 
-// PUT /apps/:repoName/previews/:branch — register/update a preview deployment
 router.put('/apps/:repoName/previews/:branch', authMiddleware, apiRateLimiter, (req, res) => {
   const { repoName, branch } = req.params;
   const { host_port, domain, deployment_id } = req.body;
@@ -206,7 +202,6 @@ router.put('/apps/:repoName/previews/:branch', authMiddleware, apiRateLimiter, (
   if (!branch || !host_port || !deployment_id) {
     return res.status(400).json({ message: 'Missing required fields: host_port, deployment_id' });
   }
-  // The domain is optional: without a base domain a preview has only a port
   const cleanPreviewDomain = domain ? require('../services/settingsService').cleanDomain(domain) : null;
   if (domain && !cleanPreviewDomain) return res.status(400).json({ message: 'Invalid preview domain' });
   const portNumber = Number(host_port);
@@ -221,14 +216,13 @@ router.put('/apps/:repoName/previews/:branch', authMiddleware, apiRateLimiter, (
 
   try {
     const updated = appConfigService.updateAppConfig(repoName, { previews });
-    domainService.applyRouting(repoName); // the preview's address starts working (Cloudflare route or nginx)
+    domainService.applyRouting(repoName);
     res.json(updated);
   } catch (err) {
     res.status(500).json({ message: 'Failed to register preview' });
   }
 });
 
-// DELETE /apps/:repoName/previews/:branch — remove a preview deployment
 router.delete('/apps/:repoName/previews/:branch', authMiddleware, apiRateLimiter, (req, res) => {
   const { repoName, branch } = req.params;
 
@@ -251,7 +245,7 @@ router.delete('/apps/:repoName/previews/:branch', authMiddleware, apiRateLimiter
     require('child_process').execFile('docker', ['rm', '-f', pvName], () => {});
     try {
       require('fs').rmSync(require('path').join(require('../config').REPOS_BASE_PATH, repoName, 'previews', slug), { recursive: true, force: true });
-    } catch { /* ignore */ }
+    } catch {}
     const updated = appConfigService.updateAppConfig(repoName, { previews });
     if (prev && prev.domain) domainService.removePreviewRouting(repoName, prev.domain);
     else domainService.applyRouting(repoName);
@@ -261,7 +255,6 @@ router.delete('/apps/:repoName/previews/:branch', authMiddleware, apiRateLimiter
   }
 });
 
-// GET /apps/:repoName/custom-domains — list custom domains
 router.get('/apps/:repoName/custom-domains', authMiddleware, apiRateLimiter, (req, res) => {
   const { repoName } = req.params;
 
@@ -272,11 +265,9 @@ router.get('/apps/:repoName/custom-domains', authMiddleware, apiRateLimiter, (re
   if (!requireAppOwnership(repoName, req.user.id)) return res.status(404).json({ message: 'App not found' });
   const app = appConfigService.getAppConfig(repoName);
 
-  // Custom domains with their verification state and, until verified, the DNS record that proves ownership.
   res.json(domainService.list(repoName).filter((d) => d.kind === 'custom'));
 });
 
-// POST /apps/:repoName/custom-domains/:domain — add a custom domain
 router.post('/apps/:repoName/custom-domains/:domain', authMiddleware, apiRateLimiter, (req, res) => {
   const { repoName, domain } = req.params;
 
@@ -286,7 +277,6 @@ router.post('/apps/:repoName/custom-domains/:domain', authMiddleware, apiRateLim
 
   if (!requireAppOwnership(repoName, req.user.id)) return res.status(404).json({ message: 'App not found' });
 
-  // Validation, "one domain, one app" and the ownership proof live in domainService.
   try {
     res.status(201).json(domainService.add(repoName, domain));
   } catch (err) {
@@ -295,7 +285,6 @@ router.post('/apps/:repoName/custom-domains/:domain', authMiddleware, apiRateLim
   }
 });
 
-// POST /apps/:repoName/custom-domains/:domain/verify — check the DNS proof of ownership
 router.post('/apps/:repoName/custom-domains/:domain/verify', authMiddleware, apiRateLimiter, async (req, res) => {
   const { repoName, domain } = req.params;
   if (!validateRepoName(repoName)) return res.status(400).json({ message: 'Invalid repository name' });
@@ -308,7 +297,6 @@ router.post('/apps/:repoName/custom-domains/:domain/verify', authMiddleware, api
   }
 });
 
-// DELETE /apps/:repoName/custom-domains/:domain — remove a custom domain
 router.delete('/apps/:repoName/custom-domains/:domain', authMiddleware, apiRateLimiter, (req, res) => {
   const { repoName, domain } = req.params;
 
@@ -334,7 +322,6 @@ router.get('/apps/:repoName/db-check', authMiddleware, apiRateLimiter, (req, res
   res.json({ row });
 });
 
-// POST /apps/:repoName/deploy — trigger a manual deploy for an app
 router.post('/apps/:repoName/deploy', authMiddleware, apiRateLimiter, async (req, res) => {
   const { repoName } = req.params;
   if (!validateRepoName(repoName)) {
@@ -357,9 +344,6 @@ router.post('/apps/:repoName/deploy', authMiddleware, apiRateLimiter, async (req
     return res.status(400).json({ message: 'Invalid commit hash' });
   }
 
-  // Who may ship this branch? (services/teamService.js)
-  //   production branch + not an owner  -> a request that waits for an owner's approval
-  //   a branch outside the member's rules -> refused
   const decision = teamService.deployDecision({ user: req.user, repoName, branch });
   if (decision.action === 'deny') return res.status(403).json({ message: decision.reason });
   if (decision.action === 'request') {
@@ -396,7 +380,6 @@ router.post('/apps/:repoName/deploy', authMiddleware, apiRateLimiter, async (req
       appConfigService.updateAppConfig(repoName, { host_port: hostPort });
     }
   } else {
-    // A preview never uses production's port: it keeps its own across redeploys.
     hostPort = reusablePreviewPort(repoName, slugify(branch));
     if (!hostPort) {
       try { hostPort = await allocatePort(repoName); } catch (err) {
@@ -421,7 +404,6 @@ router.post('/apps/:repoName/deploy', authMiddleware, apiRateLimiter, async (req
   res.status(201).json({ deployment_id: deployment.deployment_id, state: deployment.state, branch, message: 'Deployment initiated' });
 });
 
-// GET /apps/:repoName/deployments — list deployments for an app
 router.get('/apps/:repoName/deployments', authMiddleware, apiRateLimiter, (req, res) => {
   const { repoName } = req.params;
 
@@ -441,7 +423,6 @@ router.get('/apps/:repoName/deployments', authMiddleware, apiRateLimiter, (req, 
   res.json(deployments.map((d) => ({ ...d, active: Boolean(activeDepId && d.deployment_id === activeDepId) })));
 });
 
-// POST /apps/:repoName/deployments/:deploymentId/rollback — rollback to a specific deployment
 router.post('/apps/:repoName/deployments/:deploymentId/rollback', authMiddleware, apiRateLimiter, async (req, res) => {
   const { repoName, deploymentId } = req.params;
 
@@ -455,7 +436,6 @@ router.post('/apps/:repoName/deployments/:deploymentId/rollback', authMiddleware
   if (!requireAppOwnership(repoName, req.user.id)) return res.status(404).json({ message: 'App not found' });
   const appCfg = appConfigService.getAppConfig(repoName);
 
-  // Verify target deployment exists and was successful
   const targetDeployment = deploymentService.read(deploymentId);
   if (!targetDeployment) {
     return res.status(404).json({ message: 'Target deployment not found' });
@@ -467,8 +447,8 @@ router.post('/apps/:repoName/deployments/:deploymentId/rollback', authMiddleware
     return res.status(400).json({ message: 'Can only roll back to a successful deployment' });
   }
 
-  try { await require('../services/canaryService').abort(repoName, { user: req.user, reason: 'Aborted by rollback' }); } catch { /* no active canary */ }
-  try { require('./env').writeEnvFiles(repoName); } catch { /* best effort */ }
+  try { await require('../services/canaryService').abort(repoName, { user: req.user, reason: 'Aborted by rollback' }); } catch {}
+  try { require('./env').writeEnvFiles(repoName); } catch {}
 
   const timestamp = Date.now().toString();
   const deployment = createDeployment({
@@ -503,8 +483,8 @@ router.post('/apps/:repoName/rollback', authMiddleware, apiRateLimiter, async (r
   if (!requireAppOwnership(repoName, req.user.id)) return res.status(404).json({ message: 'App not found' });
   const appCfg = appConfigService.getAppConfig(repoName);
 
-  try { await require('../services/canaryService').abort(repoName, { user: req.user, reason: 'Aborted by rollback' }); } catch { /* no active canary */ }
-  try { require('./env').writeEnvFiles(repoName); } catch { /* best effort */ }
+  try { await require('../services/canaryService').abort(repoName, { user: req.user, reason: 'Aborted by rollback' }); } catch {}
+  try { require('./env').writeEnvFiles(repoName); } catch {}
 
   const timestamp = Date.now().toString();
   const deployment = createDeployment({

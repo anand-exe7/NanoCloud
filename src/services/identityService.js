@@ -1,12 +1,3 @@
-// Who is making this request? One place for every way of signing in.
-//
-//   Authorization: Bearer <access token>   -> the user is re-loaded from the database on EVERY request, so a role
-//                                             change or a removed member takes effect immediately (the role claim
-//                                             inside the token is never trusted).
-//   x-api-key: <SENTINEL_API_KEY>           -> the pipeline / admin key: user id 0, role owner
-//   x-api-key: <a user's own api key>       -> that user
-//
-// Returns { user } or { error } (the message for a 401).
 
 const crypto = require('crypto');
 const config = require('../config');
@@ -28,12 +19,11 @@ function authenticate(req, { allowQueryToken = false } = {}) {
     const decoded = authService.verifyAccessToken(token);
     if (!decoded) return { error: INVALID_TOKEN };
     const user = accessService.loadUser(decoded.id);
-    if (!user) return { error: INVALID_TOKEN }; // the member was removed
+    if (!user) return { error: INVALID_TOKEN };
     return { user };
   }
 
   if (apiKey) {
-    // Constant-time comparison: always compare same-length buffers
     const keyBuf = Buffer.from(String(apiKey));
     const adminKeyBuf = Buffer.from(config.SENTINEL_API_KEY);
     if (keyBuf.length === adminKeyBuf.length && crypto.timingSafeEqual(keyBuf, adminKeyBuf)) {
